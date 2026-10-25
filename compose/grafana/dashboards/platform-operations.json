@@ -37,7 +37,8 @@
     {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 6}, "id": 11, "panels": [], "title": "Current operational debt", "type": "row"},
     {
       "datasource": {"type": "mysql", "uid": "cycling-platform-admin"},
-      "description": "No rows means there is no current WARNING, CRITICAL or UNKNOWN operational debt.",
+      "description": "No operational conditions require attention when this table has no rows. Query or datasource failures are reported separately by Grafana.",
+      "descriptionMode": "subtitle",
       "fieldConfig": {"defaults": {"custom": {"align": "auto", "cellOptions": {"type": "auto"}, "inspect": false}, "mappings": []}, "overrides": [{"matcher": {"id": "byName", "options": "Severity"}, "properties": [{"id": "custom.cellOptions", "value": {"mode": "basic", "type": "color-text"}}, {"id": "mappings", "value": [{"options": {"CRITICAL": {"color": "red", "index": 2}, "UNKNOWN": {"color": "gray", "index": 3}, "WARNING": {"color": "orange", "index": 1}}, "type": "value"}]}]}, {"matcher": {"id": "byName", "options": "Summary"}, "properties": [{"id": "custom.width", "value": 520}]}]},
       "gridPos": {"h": 8, "w": 24, "x": 0, "y": 7}, "id": 4,
       "options": {"cellHeight": "sm", "footer": {"countRows": false, "enablePagination": false, "fields": "", "reducer": ["sum"], "show": false}, "showHeader": true}, "pluginVersion": "13.2.1",

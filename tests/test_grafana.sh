@@ -74,7 +74,9 @@ jq -e '
   ($sql | test("MAX\\(pipeline_run_id\\)") | not) and
   ($sql | test("TIMESTAMPDIFF|INTERVAL [0-9]+ (HOUR|DAY)") | not) and
   ($sql | test("recovery_status.*CASE|CASE.*recovery_status") | not) and
-  ([.panels[] | select(.title == "Conditions requiring attention") | .description] | first | test("No rows"))
+  ([.panels[] | select(.title == "Conditions requiring attention") | .descriptionMode] | first) == "subtitle" and
+  ([.panels[] | select(.title == "Conditions requiring attention") | .description] | first | test("No operational conditions require attention when this table has no rows")) and
+  ([.panels[] | select(.title == "Conditions requiring attention") | .description] | first | test("failures are reported separately"))
 ' "$dashboard" >/dev/null
 
 jq -e '
