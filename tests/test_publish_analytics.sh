@@ -39,6 +39,8 @@ reset_fixture; invoke >"$TMP/out" 2>"$TMP/err"
 grep -Fxq 'compose run --rm --no-deps --env CLOUDFLARE_ACCOUNT_ID --env CLOUDFLARE_API_TOKEN cloudflare-pages-publisher account-ok token-present' "$CALLS"
 [[ ! -d "$TMP/render.lock" ]]
 grep -q 'project cycling-analytics' "$TMP/out"
+grep -Fq 'Cloudflare Pages publication succeeded: https://cycling.pastthegrid.uk' "$TMP/out"
+if grep -Fq 'cycling-analytics-8bs.pages.dev' "$TMP/out"; then echo 'publisher presented the underlying Pages hostname as the public URL' >&2; exit 1; fi
 if grep -R -q 'publisher-test-secret' "$TMP/out" "$TMP/err" "$CALLS"; then echo 'publisher leaked token' >&2; exit 1; fi
 
 reset_fixture; rm "$TMP/cloudflare.env"

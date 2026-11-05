@@ -5,6 +5,8 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/static_config_common.sh
 source "$SCRIPT_DIR/static_config_common.sh"
+# shellcheck source=scripts/analytics_public_url.sh
+source "$SCRIPT_DIR/analytics_public_url.sh"
 OUTPUT_DIR="${ANALYTICS_OUTPUT_DIR:-/srv/cycling/data/analytics/output}"
 CREDENTIAL_FILE="${CLOUDFLARE_CREDENTIAL_FILE:-/srv/cycling/config/analytics/cloudflare.env}"
 EXPECTED_OWNER="${EXPECTED_CLOUDFLARE_CREDENTIAL_OWNER:-tim:tim}"
@@ -40,7 +42,7 @@ export CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
 [[ -x "$COMPOSE_WRAPPER" ]] || fail "Compose wrapper is missing or not executable: $COMPOSE_WRAPPER"
 printf '[publish-analytics] Publishing complete analytics artefact to Cloudflare Pages project cycling-analytics.\n'
 if "$COMPOSE_WRAPPER" run --rm --no-deps --env CLOUDFLARE_ACCOUNT_ID --env CLOUDFLARE_API_TOKEN cloudflare-pages-publisher; then
-  printf '[publish-analytics] Cloudflare Pages publication succeeded: https://cycling-analytics-8bs.pages.dev\n'
+  printf '[publish-analytics] Cloudflare Pages publication succeeded: %s\n' "$CYCLING_ANALYTICS_PUBLIC_URL"
 else
   status=$?; fail "Cloudflare Pages Direct Upload failed with status $status; the local rendered artefact was retained."
 fi

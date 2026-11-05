@@ -4,8 +4,10 @@ Production analytics publication is owned by `cycling-infrastructure`. The
 `cycling-analytics` application owns only the complete static artefact at
 `/srv/cycling/data/analytics/output` (`index.html` plus non-empty
 `index_files/`). Infrastructure publishes that complete directory to Cloudflare
-Pages project `cycling-analytics`; the stable generated hostname is
-<https://cycling-analytics-8bs.pages.dev>.
+Pages project `cycling-analytics`. The canonical public dashboard is
+<https://cycling.pastthegrid.uk>. The underlying generated project hostname is
+`cycling-analytics-8bs.pages.dev`; it remains a Cloudflare implementation
+detail rather than the user-facing link.
 
 ## Runtime and credentials
 
@@ -61,7 +63,7 @@ Publication failure leaves the valid local artefact and existing Cloudflare
 deployment untouched, returns non-zero and reports `Failed stage: publication`.
 Success means both rendering and Cloudflare publication succeeded.
 The success ntfy notification links directly to
-<https://cycling-analytics-8bs.pages.dev>.
+<https://cycling.pastthegrid.uk>.
 
 The analytics render lock covers publication. Standalone publishing acquires
 that lock and also refuses analytics deployment or database restore overlap.

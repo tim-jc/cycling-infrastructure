@@ -15,7 +15,8 @@ cycling-prod cron
 │   │   ├── index.html
 │   │   └── index_files/
 │   ├── ephemeral Cloudflare Pages publisher
-│   │   └── cycling-analytics-8bs.pages.dev
+│   │   └── project cycling-analytics (cycling-analytics-8bs.pages.dev)
+│   ├── public dashboard ─────────────────────► cycling.pastthegrid.uk
 │   └── success/failure notification
 └── 03:30 platform validation
 ```

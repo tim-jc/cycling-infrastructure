@@ -8,6 +8,8 @@ export LC_ALL="C.UTF-8"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/analytics_schedule.sh
 source "$SCRIPT_DIR/analytics_schedule.sh"
+# shellcheck source=scripts/analytics_public_url.sh
+source "$SCRIPT_DIR/analytics_public_url.sh"
 COMPOSE_DIR="${COMPOSE_DIR:-/home/tim/cycling-infrastructure/compose}"
 COMPOSE_WRAPPER="${COMPOSE_WRAPPER:-/home/tim/cycling-infrastructure/scripts/compose.sh}"
 LOG_DIR="${LOG_DIR:-/home/tim/cycling-infrastructure/logs}"
@@ -58,7 +60,7 @@ send_notification() {
   local body_file="$4"
   local topic="${CYCLING_ANALYTICS_NTFY_TOPIC:-}"
   local base_url="${NTFY_BASE_URL:-}"
-  local dashboard_url="https://cycling-analytics-8bs.pages.dev"
+  local dashboard_url="$CYCLING_ANALYTICS_PUBLIC_URL"
 
   [[ -n "$topic" ]] || topic="$(read_compose_env_value CYCLING_ANALYTICS_NTFY_TOPIC)"
   [[ -n "$base_url" ]] || base_url="$(read_compose_env_value NTFY_BASE_URL)"
