@@ -342,6 +342,11 @@ and repeat check-only. Remove a stale tmux session only after the process check.
 
 A rehearsal must never use `cycling-prod`, the production data directory, or production Compose project. Record target hostname before the destructive confirmation.
 
+See [dependency-aware logical restore](db4a-restore.md) for the native dump
+layouts, preflight disk requirements, foundation/final-view sequence and
+partial-import handling. A successful import is required before bootstrap;
+do not use bootstrap to fill in missing restored objects.
+
 The next isolated rehearsal must exercise both compatibility paths: restore a current five-file set and verify Reference content/settings/access, then recreate the isolated empty target and restore a historical four-file set, verifying Reference exists and remains empty. Record all six databases and the application grant result. Unit tests do not constitute recovery sign-off; a clean end-to-end rehearsal remains required.
 
 ## Phase 6 — Restore runtime credentials

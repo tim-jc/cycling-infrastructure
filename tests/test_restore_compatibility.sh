@@ -52,7 +52,23 @@ MOCK
 chmod 700 "$TMP/reference-ready" "$TMP/mock-docker" "$TMP/mock-hostname" "$TMP/mock-id"
 export MOCK_DOCKER_CALLS="$TMP/docker-calls"
 
-make_dump() { printf '%s\n' '-- test dump' | gzip >"$1"; }
+make_dump() {
+  local schema="${1##*_cycling_platform_}"
+  {
+    printf '%s\n' '-- MariaDB dump synthetic fixture' "-- Host: localhost Database: cycling_platform_${schema%.sql.gz}"
+    printf '%s\n' '/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;' \
+      '/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;' \
+      "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;" ''
+    printf '%s\n' '/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;' \
+      '/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;' \
+      '/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;' \
+      '/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;' \
+      '/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;' \
+      '/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;' \
+      '/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;' \
+      '-- Dump completed on synthetic'
+  } | gzip >"$1"
+}
 make_set() {
   local prefix="$1" include_reference="$2" schema
   for schema in admin raw silver gold; do make_dump "${prefix}_cycling_platform_${schema}.sql.gz"; done
@@ -92,7 +108,7 @@ run_restore "$historical" >"$TMP/out"
 grep -q 'cycling_platform_reference remains empty for historical backup compatibility' "$TMP/out"
 grep -q 'cycling_platform_stage exists (not restored)' "$TMP/out"
 run_restore "$current" >"$TMP/out"
-grep -q 'Restoring cycling_platform_reference' "$TMP/out"
+grep -q 'Restoring foundation: cycling_platform_reference' "$TMP/out"
 grep -q 'Restore complete' "$TMP/out"
 grep -q 'compose .* exec -T mariadb' "$TMP/docker-calls"
 if run_check "$incomplete" >"$TMP/out" 2>"$TMP/err"; then

@@ -14,6 +14,10 @@ source "$SCRIPT_DIR/compose_contract.sh"
 MODE="check-only"
 BACKUP_SET_PREFIX=""
 EXPECTED_TARGET_HOST=""
+DB2_PROJECT=""
+DB2_TARGET=""
+BACKUP_MANIFEST=""
+PLAN_DIR=""
 LOCK_DIR="${DATABASE_RESTORE_LOCK_DIR:-/tmp/cycling-platform-database-restore.lock}"
 DEPLOY_LOCK_DIR="/tmp/cycling-platform-deployment.lock"
 REFERENCE_READINESS_SCRIPT="${REFERENCE_READINESS_SCRIPT:-$SCRIPT_DIR/reconcile_reference_database.sh}"
@@ -43,6 +47,7 @@ usage() {
 Usage:
   restore_platform_database.sh [--check-only] BACKUP_SET_PREFIX
   restore_platform_database.sh --confirm-empty-target --expected-hostname HOST BACKUP_SET_PREFIX
+  restore_platform_database.sh --confirm-empty-target --db2-project db2-RUN --manifest SHA256SUMS BACKUP_SET_PREFIX
 
 BACKUP_SET_PREFIX identifies one matched set without the schema suffix, for
 example:
@@ -66,6 +71,13 @@ fail() {
 }
 
 cleanup() {
+  if [[ -n "$PLAN_DIR" ]]; then
+    local schema
+    for schema in "${RESTORE_SCHEMAS[@]}"; do
+      rm -f -- "$PLAN_DIR/$schema.base.sql" "$PLAN_DIR/$schema.views.sql"
+    done
+    rmdir "$PLAN_DIR"
+  fi
   if [[ -d "$LOCK_DIR" ]]; then
     rmdir "$LOCK_DIR" 2>/dev/null || true
   fi
@@ -96,19 +108,23 @@ require_env_value() {
 
 mariadb_query() {
   local sql="$1"
-
-  # Expanded by the container shell, not this host shell.
-  # shellcheck disable=SC2016
-  "${COMPOSE[@]}" exec -T mariadb sh -c '
-    export MYSQL_PWD="$MARIADB_PASSWORD"
-    exec mariadb \
-      --user="$MARIADB_USER" \
-      --batch \
-      --skip-column-names \
-      --raw \
-      --execute "$1"
-  ' query "$sql"
+  mariadb_exec --batch --skip-column-names --raw --execute "$sql"
 }
+
+mariadb_exec() {
+  local invocation
+  if [[ -n "$DB2_PROJECT" ]]; then
+    invocation=(env -i "PATH=$PATH" "HOME=$HOME" docker --context desktop-linux exec -i "$DB2_TARGET")
+  else
+    invocation=("${COMPOSE[@]}" exec -T mariadb)
+  fi
+  "${invocation[@]}" sh -c '
+    export MYSQL_PWD="$MARIADB_PASSWORD"
+    exec mariadb --user="$MARIADB_USER" "$@"
+  ' restore "$@"
+}
+
+db2_docker() { env -i PATH="$PATH" HOME="$HOME" docker --context desktop-linux "$@"; }
 
 validate_backup_set() {
   local backup_directory
@@ -187,6 +203,14 @@ validate_target() {
   local running_platform_containers
   local reference_settings
 
+  if [[ -n "$DB2_PROJECT" ]]; then
+    local row actual
+    actual="$(db2_docker inspect --format '{{.Id}}' "$DB2_PROJECT-restore-1")"
+    [[ "$actual" == "$DB2_TARGET" ]] || fail "DB.2 restore target changed after verification."
+    row="$(db2_docker inspect --format '{{index .Config.Labels "org.cycling.db-assurance"}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.Health.Status}}' "$DB2_TARGET")"
+    [[ "$row" == "db2 $DB2_PROJECT restore healthy" ]] || fail "Unsafe DB.2 restore target."
+    [[ "$(mariadb_query 'SELECT CURRENT_USER()')" == "cycling@%" ]] || fail "Unexpected DB.2 account."
+  else
   compose_contract_init || fail "Canonical Compose runtime initialization failed."
   COMPOSE=("${CYCLING_COMPOSE[@]}")
 
@@ -215,6 +239,7 @@ validate_target() {
   running_platform_containers="$("${COMPOSE[@]}" ps -q cycling-platform)"
   [[ -z "$running_platform_containers" ]] ||
     fail "A cycling-platform Compose container is running; stop jobs before recovery."
+  fi
 
   for schema in "${ALL_SCHEMAS[@]}"; do
     schema_count="$(mariadb_query "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$schema';")"
@@ -246,18 +271,28 @@ validate_target() {
   log "MariaDB is healthy; all six databases exist; durable target databases are empty; Reference settings and access are ready."
 }
 
-restore_database() {
-  local database="$1"
-  local backup_file="$2"
-
-  log "Restoring $database from $(basename "$backup_file")"
-  # The single-quoted script is expanded by the container shell.
-  # shellcheck disable=SC2016
-  gzip -cd "$backup_file" |
-    "${COMPOSE[@]}" exec -T mariadb sh -c '
-      export MYSQL_PWD="$MARIADB_PASSWORD"
-      exec mariadb --user="$MARIADB_USER" "$1"
-    ' restore "$database"
+validate_manifest() {
+  local file hash expected actual name
+  local prefix_name="$(basename "$BACKUP_SET_PREFIX")"
+  [[ -z "$BACKUP_MANIFEST" ]] && return 0
+  [[ -f "$BACKUP_MANIFEST" && ! -L "$BACKUP_MANIFEST" ]] || fail "Backup manifest is absent or unsafe."
+  actual="$(awk -v p="$prefix_name" '
+    NF != 2 || length($1) != 64 || $1 ~ /[^a-f0-9]/ {bad=1}
+    {name=$2; sub(/^\.\//,"",name); if (index(name,p "_cycling_platform_")!=1 || name ~ /\// || seen[name]++) bad=1; print $1 "  " name}
+    END {if (bad || NR==0) exit 1}' "$BACKUP_MANIFEST" | LC_ALL=C sort)" ||
+    fail "Invalid backup manifest."
+  expected="$(
+    for file in "${BACKUP_FILES[@]}"; do
+      name="$(basename "$file")"
+      if command -v sha256sum >/dev/null; then
+        hash="$(sha256sum < "$file")" || exit 1
+      else
+        hash="$(shasum -a 256 < "$file")" || exit 1
+      fi
+      printf '%s  %s\n' "${hash%% *}" "$name"
+    done | LC_ALL=C sort
+  )" || fail "Could not hash backup files."
+  [[ "$actual" == "$expected" ]] || fail "Backup manifest checksum or membership mismatch."
 }
 
 validate_restored_data() {
@@ -335,6 +370,11 @@ while (( $# > 1 )); do
       EXPECTED_TARGET_HOST="$2"
       shift 2
       ;;
+    --db2-project|--manifest)
+      [[ $# -ge 2 && -n "$2" ]] || fail "$1 requires a value."
+      if [[ "$1" == "--db2-project" ]]; then DB2_PROJECT="$2"; else BACKUP_MANIFEST="$2"; fi
+      shift 2
+      ;;
     --help|-h)
       usage
       exit 0
@@ -355,7 +395,15 @@ if (( $# != 1 )); then
 fi
 BACKUP_SET_PREFIX="${1%/}"
 
-if [[ "$MODE" == "restore" ]]; then
+if [[ -n "$DB2_PROJECT" ]]; then
+  [[ "$DB2_PROJECT" =~ ^db2-[a-z0-9]{1,24}$ && -z "$EXPECTED_TARGET_HOST" && -n "$BACKUP_MANIFEST" ]] ||
+    fail "DB.2 requires a disposable project name and manifest, with no production host option."
+  [[ "$(db2_docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}')" == "unix://$HOME/.docker/run/docker.sock" ]] ||
+    fail "Expected local Docker Desktop."
+  DB2_TARGET="$(db2_docker inspect --format '{{.Id}}' "$DB2_PROJECT-restore-1")"
+  bash "$SCRIPT_DIR/db-assurance.sh" verify "$DB2_PROJECT" || fail "DB.2 environment verification failed."
+  LOCK_DIR="/tmp/cycling-$DB2_PROJECT.lock"
+elif [[ "$MODE" == "restore" ]]; then
   [[ -n "$EXPECTED_TARGET_HOST" ]] || fail "Restore requires --expected-hostname with the intentional target host."
   actual_target_host="$(hostname -s)"
   [[ "$actual_target_host" == "$EXPECTED_TARGET_HOST" ]] ||
@@ -369,25 +417,47 @@ require_command awk
 require_command basename
 require_command dirname
 require_command gzip
-require_command "$DOCKER_BIN"
+require_command python3
+if [[ -z "$DB2_PROJECT" ]]; then require_command "$DOCKER_BIN"; fi
 
 [[ ! -d "$DEPLOY_LOCK_DIR" ]] || fail "Platform deployment appears active: $DEPLOY_LOCK_DIR"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   fail "Another database restore check or restore appears active: $LOCK_DIR"
 fi
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 validate_backup_set
+validate_manifest
 validate_target
+PLAN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cycling-restore-plan.XXXXXXXX")"
+chmod 700 "$PLAN_DIR"
+for index in "${!RESTORE_SCHEMAS[@]}"; do
+  python3 "$SCRIPT_DIR/plan_native_mariadb_restore.py" "${BACKUP_FILES[$index]}" "${RESTORE_SCHEMAS[$index]}" "$PLAN_DIR" ||
+    fail "Restore planning failed. No database content was imported."
+done
+validate_manifest
 
 if [[ "$MODE" == "check-only" ]]; then
   log "Check-only validation passed. No database changes were made."
   exit 0
 fi
 
-log "Explicit disaster-recovery confirmation accepted; target emptiness was independently verified."
-for index in "${!RESTORE_SCHEMAS[@]}"; do
-  restore_database "${RESTORE_SCHEMAS[$index]}" "${BACKUP_FILES[$index]}"
+[[ ! -d "$DEPLOY_LOCK_DIR" ]] || fail "Platform deployment appeared during restore planning."
+validate_target
+log "Restore plan complete; importing foundations first."
+for database in "${RESTORE_SCHEMAS[@]}"; do
+  log "Restoring foundation: $database"
+  mariadb_exec "$database" < "$PLAN_DIR/$database.base.sql" ||
+    fail "Foundation import failed for $database. Treat the target as partial; provision a fresh target."
+done
+for database in "${RESTORE_SCHEMAS[@]}"; do
+  if [[ -s "$PLAN_DIR/$database.views.sql" ]]; then
+    log "Installing final views: $database"
+    mariadb_exec "$database" < "$PLAN_DIR/$database.views.sql" ||
+      fail "View import failed for $database. Treat the target as partial; provision a fresh target."
+  fi
 done
 
 validate_restored_data
