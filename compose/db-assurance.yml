@@ -1,0 +1,52 @@
+x-db: &db
+  image: mariadb:11.8.8@sha256:24e76fcec8c003a0362d0dd53f4806e7e79458d7fdeaf47437760e19496f5a9c
+  platform: linux/arm64
+  restart: "no"
+  command:
+    - --character-set-server=utf8mb4
+    - --collation-server=utf8mb4_uca1400_ai_ci
+    - --default-time-zone=SYSTEM
+    - --sql-mode=STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+    - --event-scheduler=OFF
+  environment:
+    TZ: UTC
+    MARIADB_ROOT_PASSWORD: "${DB2_ROOT_PASSWORD:-}"
+    MARIADB_USER: cycling
+    MARIADB_PASSWORD: "${DB2_PASSWORD:-}"
+    MARIADB_MCP_READER_USER: db2_unused
+    MARIADB_MCP_READER_PASSWORD: "${DB2_READER_PASSWORD:-}"
+  healthcheck:
+    test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+  labels:
+    org.cycling.db-assurance: db2
+  networks: [isolated]
+
+services:
+  source:
+    <<: *db
+    volumes:
+      - source-data:/var/lib/mysql
+      - ./mariadb/init/10-create-platform-databases.sh:/docker-entrypoint-initdb.d/10-create-platform-databases.sh:ro
+      - ./mariadb/db-assurance-prune-reader.sql:/docker-entrypoint-initdb.d/20-db-assurance-prune-reader.sql:ro
+  restore:
+    <<: *db
+    volumes:
+      - restore-data:/var/lib/mysql
+      - ./mariadb/init/10-create-platform-databases.sh:/docker-entrypoint-initdb.d/10-create-platform-databases.sh:ro
+      - ./mariadb/db-assurance-prune-reader.sql:/docker-entrypoint-initdb.d/20-db-assurance-prune-reader.sql:ro
+
+volumes:
+  source-data:
+    labels:
+      org.cycling.db-assurance: db2
+  restore-data:
+    labels:
+      org.cycling.db-assurance: db2
+networks:
+  isolated:
+    internal: true
+    labels:
+      org.cycling.db-assurance: db2
