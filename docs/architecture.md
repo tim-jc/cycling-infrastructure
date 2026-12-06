@@ -79,3 +79,16 @@ Infrastructure calculates the next occurrence and supplies display-only text as
 `CYCLING_ANALYTICS_NEXT_REFRESH_TEXT`; the application does not own or interpret
 the production schedule. The offsets are fixed times, not a dependency between
 the platform and analytics jobs.
+
+## Accepted bounded backup exclusion design — BE.1
+
+The [BE.1 design baseline](bounded-backup-exclusion-design.md), reconciled
+[Platform interface](bounded-backup-platform-contract.md) and
+[recovery-point contract](bounded-recovery-point-contract.md) describe a bounded
+host-admission and FTWRL design accepted by the owner on 6 December 2026.
+This is architectural acceptance, not deployed behaviour. Platform contract review at
+`0e7be52d0f4cc680f48f4b474f9e474ecb28ce50` is reconciled with no material
+architectural disagreement. BE.1 is closed at design level. Executable qualification,
+production compatibility, deployment and operational acceptance remain outstanding.
+Existing operational interfaces above are unchanged. BE.2, D.6.3 Stage 2 and actual
+production recovery-point acquisition remain unauthorised.

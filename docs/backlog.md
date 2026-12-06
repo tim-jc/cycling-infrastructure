@@ -10,6 +10,15 @@
   Q6.1 production cutover.**
 - Establish cross-database backup consistency during concurrent writes.
   Per-database transactions do not establish a single cross-database point.
+  [BE.1 consolidated design](bounded-backup-exclusion-design.md) was owner-accepted
+  and closed at architectural design level on 6 December 2026. Platform interface
+  agreement is complete against
+  `0e7be52d0f4cc680f48f4b474f9e474ecb28ce50` with no material architectural
+  disagreement. FTWRL experimental qualification is accepted, but production
+  enforcement and compatibility remain unimplemented.
+  Outstanding implementation, compatibility, qualification and deployment gates
+  remain in the design register. BE.2, D.6.3 Stage 2 and actual production
+  recovery-point acquisition remain unauthorised.
 - Review obsolete legacy database grants and their dependencies before any
   withdrawal. Do not replicate the legacy grant in DB.2.
 - Investigate the backup diagnostic client's disabled server certificate
