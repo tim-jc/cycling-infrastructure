@@ -1,0 +1,16 @@
+{
+  "original_manifest_sha256": "587a148d36c75a9ed9b38456a9c6f7d747537e40bbec6b5df6be9cd274d63bb1",
+  "original_listed_files": 50,
+  "original_actual_files_excluding_manifest": 50,
+  "missing": [],
+  "extra": [],
+  "checksum_mismatches": [],
+  "symlinks": [],
+  "gzip_members_verified": 5,
+  "gzip_matches_uncompressed": true,
+  "nested_capture_manifest_verified": true,
+  "archived_files_including_original_manifest": 51,
+  "archive_bytes_equal_originals": true,
+  "experiments_rerun": false,
+  "review": "Codex retention verification; independent owner verification not recorded"
+}

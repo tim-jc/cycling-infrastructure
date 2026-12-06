@@ -1,0 +1,37 @@
+BE.1B.2 retained experimental evidence — reproduction notes
+
+This package is for owner review. Do not execute it merely to verify retention integrity.
+Verify this directory with: shasum -a 256 -c SHA256SUMS
+The original EVIDENCE_SHA256SUMS describes the original tree, not this curated directory.
+To verify that manifest, first extract original-evidence.tar.gz into a new private directory,
+then run shasum -a 256 -c EVIDENCE_SHA256SUMS there. Archive paths are relative; no symlinks.
+
+The original archive retains all 50 originally manifested files plus the original manifest.
+It includes successful and interrupted synthetic dumps, failed harness attempts, SQL logs,
+the original report, harnesses, helpers and teardown evidence. Contents are unmodified.
+Archive owner, timestamps and gzip filename metadata were normalized; file bytes were not.
+Top-level files are convenient exact copies. No experimental acceptance criterion changed.
+
+Re-execution is separate from retention verification and requires a newly authorised run.
+Prerequisites: local Docker Desktop desktop-linux socket, matching Infrastructure DB.2/DB.4A
+interfaces, Linux ARM64 pinned MariaDB 11.8.8 image, Python 3 and local MariaDB dump 13.0.2.
+Use synthetic data and generated DB.2 credentials only. No production environment or files.
+
+The archival scripts hardcode the original /private/tmp evidence path, Mac user checkout
+path, /opt/homebrew client path and db2-be1b2 project. They are not portable turnkey tests.
+Do not execute them over retained evidence or silently edit the archival versions.
+For an owner-authorised repeat, preserve these originals; prepare separately identified
+working copies with only explicitly reviewed path/project substitutions, record their
+hashes and diff, and use fresh private output directories and unused DB.2 identities.
+The reviewed replacements must cover P, the Infrastructure restore path, SOURCE/TARGET,
+the restore --db2-project argument and client path. Both scripts share the same working tree.
+
+Sequence, subject to that review: DB.2 up; verify actual isolation/version; qualify.py;
+supplement.py; inspect SQL outcomes and last supplemental records; DB.2 verify; DB.2 down.
+qualify.py creates capture/interrupted directories and expects them absent. supplement.py
+reads results.json and the completed fixture; its corrected last E06 result supersedes the
+retained failed optional-client-flag attempt. The original report.py contains assertions
+and report generation but also overwrites evidence metadata; do not run it on this archive.
+
+Failed attempts remain historical evidence, not passed experiments. No full suite was rerun
+for retention. No independent owner rerun is recorded by this package.

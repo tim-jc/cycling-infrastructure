@@ -1,0 +1,12 @@
+default-character-set             utf8mb4
+dump-slave                        0
+events                            FALSE
+flush-logs                        FALSE
+force                             FALSE
+lock-all-tables                   FALSE
+lock-tables                       TRUE
+master-data                       0
+quick                             TRUE
+routines                          TRUE
+single-transaction                TRUE
+triggers                          TRUE
