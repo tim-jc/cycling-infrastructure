@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-07",
+  "actor": "Codex closure integrity review, no independent owner rerun claimed",
+  "original_failed_manifest_entries_verified": 66,
+  "original_implementation_files_verified": 5,
+  "final_manifest_entries_verified": 100,
+  "final_implementation_files_verified": 5,
+  "four_current_functional_files_match_final_snapshot": true,
+  "current_report_matched_before_closure_edit": true,
+  "diagnostic_loose_files_equal_protected_copies": true,
+  "intermediate_manifest_existed": false,
+  "private_retention": "/Users/tim/Documents/Cycling/audits/m1-maintenance-capture-20261207",
+  "archives_verified_against_sources": 5,
+  "essential_archive_members": 86,
+  "no_experiments_rerun": true,
+  "be1b2_permanent_package_checksums_verified": 15
+}
