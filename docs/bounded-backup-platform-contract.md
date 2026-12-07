@@ -14,6 +14,28 @@ level. Executable qualification and production operational acceptance remain
 outstanding. BE.2, D.6.3 Stage 2 and actual production recovery-point acquisition
 remain unauthorised.
 
+
+## Occasional owner-supervised local profile — L1/L2
+
+On 7 December 2026 the owner accepted local production staging as the immediate
+recovery-acquisition direction and suspended M2–M4. The L2 implementation is
+synthetically qualified separately; production execution remains unauthorised.
+Platform had accepted external-record-only acquisition under M0, reaffirmed by L2.
+For this profile the prepared RUNNING Admin-attempt requirement is replaced by an
+external acquisition identity and owner preparation/drainage record. Do not create
+an Admin attempt, publish routine success, advance routine freshness or run routine
+retention. Existing Admin contents are captured truthfully without acquisition writes.
+
+Owner-controlled maintenance, schedule suspension and positive drainage replace
+the enduring automated admission mechanism for this bounded procedure; they do not
+claim that mechanism was implemented. Original-holder continuity, successful closed
+source reads, durable attestation, sticky invalidation, positive resolution, separate
+release/seal and explicit owner maintenance exit still apply. The owner must control
+all writer/deployment/configuration entry points. Transition maintenance continues
+through transition acceptance. See [local acquisition procedure](local-recovery-acquisition.md).
+The enduring BE.1 architecture remains a design baseline, not the immediate L2
+implementation commission.
+
 ## Shared contract vocabulary and ownership
 
 Infrastructure owns production admission, durable operation/window state, host

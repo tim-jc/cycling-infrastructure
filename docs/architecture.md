@@ -67,7 +67,7 @@ contract on initialized volumes without changing the platform application user.
 
 Version-controlled Reference data is published automatically during platform deployment, after schema bootstrap/migrations and before final publication validation. Infrastructure invokes only the platform aggregate publisher and treats failure as deployment failure; platform owns its constituent datasets, parsing, transactions, reconciliation and validation. Reference publication is not part of scheduled ingestion.
 
-The backup runs from the Mac rather than `cycling-prod`; database dumps are not stored permanently on the production host.
+Routine backup runs from the Mac rather than `cycling-prod`. The separately commissioned L1/L2 occasional recovery profile stages a matched package privately on the Pi under owner-controlled maintenance, then transfers and verifies it on the Mac; this does not change routine backup or scheduling. See [local recovery acquisition](local-recovery-acquisition.md).
 
 ## Scheduling
 
