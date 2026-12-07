@@ -1,7 +1,7 @@
 # Local recovery acquisition — L2 owner procedure
 
-7 December 2026. Implementation and synthetic qualification only; owner acceptance
-and production preflight/execution require separate authority. M2–M4 remain suspended.
+7 December 2026. L2 is owner-accepted within its synthetic scope. L3.1 correction
+acceptance and production execution require separate authority. M2–M4 remain suspended.
 This occasional owner-supervised maintenance profile does not implement the enduring
 BE.1 automated admission architecture. tmux survives a terminal disconnect; it does
 not prove holder ownership, drainage, or crash safety.
@@ -153,6 +153,11 @@ Do not use `--synthetic` on the Pi. That flag accepts only DB.2-labelled isolate
 containers on an explicitly checked local endpoint. Production mode requires Linux
 and the local `/var/run/docker.sock`. No target or credential discovery is performed.
 The source is pinned to the supplied container ID and database process epoch.
+
+The application root is fixed at `/opt/cycling-platform`, matching the deployed
+Platform layout. No discovery, `/app` fallback or WorkingDir override is used;
+missing or different material refuses. L3.1's targeted qualification and remaining
+owner decisions are recorded in [the readiness report](local-recovery-readiness.md).
 
 The command compares tracked R/application entry-point code, renv.lock and database
 inventory (where tracked) inside an inert image container against the exact Git

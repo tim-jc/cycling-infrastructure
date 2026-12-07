@@ -26,7 +26,7 @@ CREATE TABLE cycling_platform_reference.planned_events(planned_event_id BIGINT P
   for cmd in [['git','init',str(cls.repo)],['git','-C',str(cls.repo),'add','.'],['git','-C',str(cls.repo),'-c','user.name=L2 synthetic','-c','user.email=l2@invalid','commit','-m','synthetic fixture']]:l.invoke(cmd)
   cls.revision=l.invoke(['git','-C',str(cls.repo),'rev-parse','HEAD']).decode().strip();checksum=m.file_hash(cls.repo/'sql/migrations/001_fixture.sql')
   cls.old.sql("INSERT INTO cycling_platform_admin.schema_migration VALUES('001','001_fixture.sql','"+checksum+"','2026-12-07 00:00:00');")
-  (cls.repo/'Dockerfile').write_text('FROM mariadb:11.8.8\nCOPY R /app/R\nCOPY run_daily_platform.R /app/run_daily_platform.R\n')
+  (cls.repo/'Dockerfile').write_text('FROM mariadb:11.8.8\nWORKDIR /opt/cycling-platform\nCOPY R ./R\nCOPY run_daily_platform.R ./run_daily_platform.R\n')
   l.invoke(cls.docker+['build','--network=none','-t',PROJECT+'-application:synthetic',str(cls.repo)],timeout=90)
   cls.app=l.invoke(cls.docker+['image','inspect',PROJECT+'-application:synthetic','--format','{{.Id}}']).decode().strip()
   cls.prep={'owner':'synthetic-owner','authority':'L2 synthetic qualification','maintenance_entered_utc':'2026-12-07T00:00:00Z','schedules_suspended':True,'drainage_verified':True,'custody_acknowledged':True,'nonsecret_configuration':{'configuration_revision':cls.revision}}
@@ -156,4 +156,32 @@ CREATE TABLE cycling_platform_reference.planned_events(planned_event_id BIGINT P
   cases.append('remote endpoint before any Docker access')
   l.verify(original);l.verify(copy)
   (OUT/'package-guard-refusals.json').write_text(json.dumps({'refusals':cases,'original_still_verified':True}))
+ def test_09_application_root_correspondence(self):
+  results=[]
+  def match(image,name):
+   out=OUT/('matching-'+name);out.mkdir()
+   scope=__import__('uuid').uuid4().hex
+   try:return l.app_material(self.docker,image,str(self.repo),self.revision,out,scope)
+   finally:
+    self.assertEqual(l.invoke(self.docker+['ps','-aq','--filter','label=org.cycling.local-recovery='+scope]).strip(),b'','inert comparison container not removed')
+  matched=match(self.app,'exact')
+  self.assertEqual(matched['revision'],self.revision)
+  self.assertEqual(matched['checked_code']['R/probe.R'],m.file_hash(self.repo/'R/probe.R'))
+  results.append({'case':'exact-revision-production-root','accepted':True,'revision':self.revision})
+  for name in ['changed-content','missing-entrypoint','legacy-root']:
+   context=OUT/('image-'+name);context.mkdir();shutil.copytree(self.repo/'R',context/'R');shutil.copyfile(self.repo/'run_daily_platform.R',context/'run_daily_platform.R')
+   if name=='changed-content':(context/'R/probe.R').write_text('# mismatched synthetic application\n')
+   root='/app' if name=='legacy-root' else '/opt/cycling-platform'
+   dockerfile='FROM mariadb:11.8.8\nWORKDIR '+root+'\nCOPY R ./R\n'
+   if name!='missing-entrypoint':dockerfile+='COPY run_daily_platform.R ./run_daily_platform.R\n'
+   (context/'Dockerfile').write_text(dockerfile);tag=PROJECT+'-'+name+':synthetic'
+   try:
+    l.invoke(self.docker+['build','--network=none','-t',tag,str(context)],timeout=90)
+    image=l.invoke(self.docker+['image','inspect',tag,'--format','{{.Id}}']).decode().strip()
+    with self.assertRaises(m.CaptureError) as failure:match(image,name)
+    message=str(failure.exception)
+    self.assertIn('application/image mismatch' if name=='changed-content' else 'local command failed: docker',message)
+    results.append({'case':name,'accepted':False,'image':image,'reason':message})
+   finally:l.invoke(self.docker+['image','rm',tag])
+  (OUT/'application-root-results.json').write_text(json.dumps({'application_root':l.APPLICATION_ROOT,'cases':results,'inert_containers_removed':True},indent=2))
 if __name__=='__main__':unittest.main(verbosity=2,failfast=True)

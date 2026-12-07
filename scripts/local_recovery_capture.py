@@ -5,6 +5,7 @@ import maintenance_capture as m
 P=pathlib.Path(__file__).resolve().parent
 ADAPTER=(P/'local_recovery_source.sh').read_text()
 SQL=(P/'local_recovery_metadata.sql').read_text()
+APPLICATION_ROOT='/opt/cycling-platform'
 ENV=dict(m.ENV,PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/homebrew/bin')
 
 def require(value,message):
@@ -105,7 +106,7 @@ def app_material(docker,image,repo,revision,out,identity):
             destinations=sorted(set('R' if x.startswith('R/') else x for x in selected))
             for root in destinations:
                 target=pathlib.Path(tmp)/root;target.parent.mkdir(parents=True,exist_ok=True)
-                invoke(docker+['cp',cid+':/app/'+root,str(target)],timeout=30)
+                invoke(docker+['cp',cid+':'+APPLICATION_ROOT+'/'+root,str(target)],timeout=30)
             actual={str(f.relative_to(pathlib.Path(tmp))) for f in (pathlib.Path(tmp)/'R').rglob('*') if f.is_file() or f.is_symlink()}
             require(actual=={x for x in selected if x.startswith('R/')},'unexpected or missing image R code')
             for name,data in files.items():

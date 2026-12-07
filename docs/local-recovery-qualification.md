@@ -1,6 +1,6 @@
 # L2 — Local recovery acquisition qualification
 
-7 December 2026. **Codex synthetic execution complete; owner acceptance pending.**
+7 December 2026. **L2 owner-accepted and closed within its synthetic scope.**
 Baseline Infrastructure `75c5bc399cec381a3759ca7286d9eedcf22d817e`.
 No production, real credentials, Platform modifications, Lima/spare-Pi work,
 maintenance operations, Infrastructure/Platform commit or push were performed. Disposable synthetic Git commits were created only inside qualification evidence to exercise exact-revision binding. M2–M4 remain suspended.
@@ -128,7 +128,8 @@ essential original text/results/implementation snapshots from all runs in
 Large redundant intermediate dumps/images/corrupted copies are identified by hash
 and retained in the original temporary directories, not duplicated in Git.
 No claim of independent encrypted-volume, off-host retention or owner verification
-is made. Retention checks were performed by Codex; owner acceptance is pending.
+is made. Retention checks were performed by Codex. The owner subsequently accepted
+L2's closure and authorised its commit; no independent owner experimental rerun is claimed.
 
 Each original root has a newly generated EVIDENCE_SHA256SUMS for retention. These
 are post-run inventories, not independently witnessed historical manifests. Existing
@@ -148,9 +149,46 @@ harness output is `L2_DISPOSABLE_QUALIFIED`. Native image tags created by the fi
 need scoped cleanup after evidence inspection; do not prune unrelated images/cache.
 Existing M1 and BE.1B.2 repository evidence integrity is checked separately.
 
+## L3.1 — Deployed application-root correction
+
+7 December 2026, baseline `8c05a0a22c54dfae0c90fb27a8ff381d0616df89`.
+Codex targeted synthetic execution passed; L3.1 owner acceptance remains pending.
+L2's accepted evidence and its original `/app` fixture remain unchanged in retention.
+The new fixed application root is `/opt/cycling-platform`; only the source path for
+existing inert-container code comparisons changed. There is no filesystem discovery,
+WorkingDir override or legacy fallback. Git revision, selected file byte equality,
+exact R-tree membership, migration binding and image identity checks remain intact.
+
+The synthetic Dockerfile now uses the deployed root. Two explicitly selected methods
+passed in **19.622 seconds** on fresh DB.2 project `db2-m1l31root`:
+
+- `LocalTests.test_09_application_root_correspondence`: exact-revision match succeeds;
+  altered R content, missing required entrypoint and `/app`-only material refuse.
+  Every inert comparison container is removed, including on refusal.
+- `LocalTests.test_01_success_restore_copy`: successful five-database acquisition,
+  source attestation/release/resolution, both matched native image exports and loads,
+  sealed-package verification, working-copy verification and corruption refusal;
+  unchanged DB.4A restores into fresh DB.2, with complete protected metadata equal
+  before bootstrap and working native view/routine/Aria evidence.
+
+Original execution evidence: `/private/tmp/l31-qualification-20261207/`.
+Private retained package: `/Users/tim/Documents/Cycling/audits/l31-application-root-20261207/`.
+The retained README gives exact commands, inventories, snapshot checksums, cleanup
+and reproduction boundaries. No private production data is included. Synthetic
+Git fixture commits establish exact-revision correspondence only; no Infrastructure
+or Platform commit occurred. Existing L2 lifecycle/fault evidence was preserved,
+not rerun: this correction does not change those mechanisms. M1/BE.1B.2 repository,
+L2 private package and original L3 evidence checksums passed.
+
+The identified L3 implementation blocker is resolved within this targeted synthetic
+scope. Actual image matching and acquisition on the Pi remain unexecuted. The complete
+[L3 readiness report and conditional L4 procedure](local-recovery-readiness.md)
+preserve final image/configuration, drainage, custody, resource and owner-authority
+gates. L4 stays on hold pending owner review and separate execution authority.
+
 ## Remaining acceptance gates
 
-- Owner review/acceptance of this implementation, evidence and runbook.
+- Owner review/acceptance of the separately commissioned L3.1 correction and evidence.
 - Pi Linux host/runtime, administrative credential/grant compatibility, exact deployed
   image/code/configuration, schema/query-plan and native client/options preflight.
 - Actual estate dump/image sizes, free-space reserve/inodes, Pi CPU/RAM/I/O and approved
