@@ -152,7 +152,8 @@ Existing M1 and BE.1B.2 repository evidence integrity is checked separately.
 ## L3.1 — Deployed application-root correction
 
 7 December 2026, baseline `8c05a0a22c54dfae0c90fb27a8ff381d0616df89`.
-Codex targeted synthetic execution passed; L3.1 owner acceptance remains pending.
+Codex targeted synthetic execution passed. Separately, the owner accepted L3.1 at
+`8fb2fed7c144f86426953cbe3277ce8e9b5f85c2`. This does not authorise L4.
 L2's accepted evidence and its original `/app` fixture remain unchanged in retention.
 The new fixed application root is `/opt/cycling-platform`; only the source path for
 existing inert-container code comparisons changed. There is no filesystem discovery,
@@ -188,7 +189,6 @@ gates. L4 stays on hold pending owner review and separate execution authority.
 
 ## Remaining acceptance gates
 
-- Owner review/acceptance of the separately commissioned L3.1 correction and evidence.
 - Pi Linux host/runtime, administrative credential/grant compatibility, exact deployed
   image/code/configuration, schema/query-plan and native client/options preflight.
 - Actual estate dump/image sizes, free-space reserve/inodes, Pi CPU/RAM/I/O and approved

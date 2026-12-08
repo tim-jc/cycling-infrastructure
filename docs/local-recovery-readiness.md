@@ -1,4 +1,4 @@
-# L3 readiness report — updated for L3.1 owner review
+# L3 readiness report — L3.1 accepted; L4 conditional
 
 7 December 2026. Original L3 production evidence and report are preserved unchanged.
 This report incorporates the separately authorised L3.1 correction. No additional
@@ -6,7 +6,7 @@ production access occurred. L4 remains on hold; no execution authority is implie
 
 ## Current disposition
 
-The fixed-root implementation blocker is resolved in the working tree and targeted
+The fixed-root implementation blocker is resolved in the accepted commit and targeted
 synthetic qualification: `/opt/cycling-platform` replaces the `/app` source path.
 Strict exact-revision/file/tree/image matching remains unchanged; no fallback or
 filesystem discovery was introduced. The fixture now reflects the deployed root.
@@ -14,8 +14,9 @@ Two targeted methods passed in 19.622 seconds, covering exact match, changed-con
 missing-entrypoint and legacy-root refusals, sealed acquisition/native image loads,
 package verification and unchanged DB.4A pre-bootstrap restoration. See
 [qualification results](local-recovery-qualification.md#l31--deployed-application-root-correction).
-L3.1 owner acceptance, an accepted immutable corrected tools revision and remaining
-operational decisions are outstanding. The change has not been deployed or committed.
+L3.1 is owner-accepted at `8fb2fed7c144f86426953cbe3277ce8e9b5f85c2`.
+The remaining operational decisions and separate L4 execution authority
+are outstanding. No production deployment is implied by acceptance.
 
 The following complete L3 findings/procedure retain the original observations;
 verified production facts are dated 7 December at 20:41:23 UTC, not refreshed by L3.1.
@@ -180,18 +181,23 @@ Codex may prepare nonsecret commands/review evidence only within separately
 expressly authorised L4 assistance; current permission ends at this report.
 
 ```text
-1. Before scheduling L4, accept the qualified L3.1 correction; inspect exact dev
+1. Before scheduling L4, use the owner-accepted L3.1 baseline; inspect exact dev
    image ID with docker image inspect --format selecting only Id, Size,
    Architecture, Os, WorkingDir; confirm /opt/cycling-platform and ARM64. Resolve
    ACL, replication/background-activity, configuration and custody questions above.
    Record accepted 60/3600/30 budgets, storage decisions and rehearsal-only scope.
 
 2. Deploy only accepted tools, not an Infrastructure/Platform production update.
-   From Mac, archive these four files from corrected TOOLS_REV:
+   From Mac, archive these five files from TOOLS_REV
+   8fb2fed7c144f86426953cbe3277ce8e9b5f85c2:
    scripts/local_recovery_capture.py, scripts/local_recovery_source.sh,
-   scripts/local_recovery_metadata.sql, scripts/maintenance_capture.py.
+   scripts/local_recovery_metadata.sql, scripts/maintenance_capture.py, and
+   scripts/maintenance_capture_source.sh (required when the M1 core is imported).
    Use a private new tools directory /home/tim/recovery-tools/TOOLS_REV; verified
-   SSH/SCP, compare SHA256 at both ends, syntax-check Python/Bash; no git pull,
+   SSH/SCP, verify SHA256 for all five files at both ends. Before maintenance
+   entry, run python3 -B scripts/local_recovery_capture.py --help from the
+   exact staged bundle and require exit 0. Keep the checksum and help results
+   in the tools transfer receipt. Syntax-check Python/Bash; no git pull,
    Compose change, image rebuild or default Platform entrypoint. Keep original
    accepted L2 snapshot/evidence unchanged. Resolve TOOLS_REV before authorisation.
 
@@ -299,7 +305,6 @@ expressly authorised L4 assistance; current permission ends at this report.
 ```
 
 ## Outstanding owner decisions and readiness gates
-- Owner acceptance of L3.1 and authority to commit its exact reviewed inventory.
 - Verify exact dev image metadata, accepted corrected tools SHA and nonsecret config.
 - Resolve final ACL/replication/background activity and all writer/drainage paths.
 - Accept Pi unencrypted staging, intended backup custody/retention, and establish
@@ -310,5 +315,6 @@ expressly authorised L4 assistance; current permission ends at this report.
 L3 performed read-only inspection. L3.1 subsequently changed only the fixed image
 root, targeted tests and related documentation, and executed the authorised synthetic
 checks. No additional production access, production mutation/acquisition/deployment,
-Platform modification, Infrastructure commit or push occurred. M2–M4 remain suspended.
+Platform modification, or push occurred during qualification. The owner subsequently
+accepted the L3.1 commit noted above. M2–M4 remain suspended.
 L4 and D.6.3 remain unauthorised. Stop for owner review.
