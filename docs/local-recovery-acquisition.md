@@ -1,7 +1,11 @@
 # Local recovery acquisition — L2 owner procedure
 
-7 December 2026. L2 is owner-accepted within its synthetic scope. L3.1 correction
-acceptance and production execution require separate authority. M2–M4 remain suspended.
+Updated 11 December 2026. L2 and L3.1 are owner-accepted within their synthetic
+scopes. [L4 is owner-accepted](local-recovery-acceptance.md) for the completed
+actual-estate rehearsal, transfer, isolated restore and pre-bootstrap verification.
+This reusable procedure is not authority to repeat acquisition or execute transition.
+M2–M4 remain suspended, not abandoned. D.7 requires a fresh rollback acquisition
+under its own continuous maintenance boundary; the L4 point is not a substitute.
 This occasional owner-supervised maintenance profile does not implement the enduring
 BE.1 automated admission architecture. tmux survives a terminal disconnect; it does
 not prove holder ownership, drainage, or crash safety.
@@ -29,7 +33,7 @@ storage consumers/hardware faults can still exhaust space: failure rejects the
 package. Source native process deadlines and the overall worker deadline are
 finite, but kernel/filesystem stalls are not hard real-time guarantees.
 
-Custody decision outstanding: identify the approved private Pi staging filesystem,
+For each future acquisition, establish the approved private Pi staging filesystem,
 owner, permissions/ACLs, encryption-at-rest posture and exposure through backups,
 sharing/sync. Mode 0700/0600 alone is not encryption. Record the owner's accepted
 Pi custody decision before private data is written; no new encryption system is

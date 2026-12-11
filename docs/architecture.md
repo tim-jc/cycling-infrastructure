@@ -67,7 +67,7 @@ contract on initialized volumes without changing the platform application user.
 
 Version-controlled Reference data is published automatically during platform deployment, after schema bootstrap/migrations and before final publication validation. Infrastructure invokes only the platform aggregate publisher and treats failure as deployment failure; platform owns its constituent datasets, parsing, transactions, reconciliation and validation. Reference publication is not part of scheduled ingestion.
 
-Routine backup runs from the Mac rather than `cycling-prod`. The separately commissioned L1/L2 occasional recovery profile stages a matched package privately on the Pi under owner-controlled maintenance, then transfers and verifies it on the Mac; this does not change routine backup or scheduling. See [local recovery acquisition](local-recovery-acquisition.md).
+Routine backup runs from the Mac rather than `cycling-prod`. The L1–L4 occasional recovery path stages a matched package privately on the Pi under owner-controlled maintenance, then transfers and verifies it on the Mac; this does not change routine backup or scheduling. L4 was owner-accepted on 11 December 2026 for its actual-estate rehearsal-only scope, including isolated DB.4A restoration and pre-bootstrap fidelity checks. See [local recovery acquisition](local-recovery-acquisition.md), the [L4 acceptance record](local-recovery-acceptance.md) and [Platform handover](local-recovery-platform-handover.md). This does not qualify automated admission or authorise a production transition. D.7 requires a fresh rollback acquisition under its own continuous maintenance boundary; the rehearsal is not that point. M2–M4 remain suspended, not abandoned.
 
 ## Scheduling
 
@@ -90,5 +90,8 @@ This is architectural acceptance, not deployed behaviour. Platform contract revi
 `0e7be52d0f4cc680f48f4b474f9e474ecb28ce50` is reconciled with no material
 architectural disagreement. BE.1 is closed at design level. Executable qualification,
 production compatibility, deployment and operational acceptance remain outstanding.
-Existing operational interfaces above are unchanged. BE.2, D.6.3 Stage 2 and actual
-production recovery-point acquisition remain unauthorised.
+Existing operational interfaces above are unchanged. L4's separately accepted
+owner-supervised rehearsal does not deploy this enduring admission architecture.
+BE.2 and further recovery acquisitions remain unauthorised here. Platform retains
+D.6.3 Stage 2 validation/acceptance authority; this documentation closure does not
+commence D.6.3 or D.7 or authorise production transition/deployment.

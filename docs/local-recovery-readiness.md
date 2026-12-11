@@ -1,10 +1,21 @@
-# L3 readiness report — L3.1 accepted; L4 conditional
+# L3 readiness report — historical plan; L4 rehearsal accepted
 
-7 December 2026. Original L3 production evidence and report are preserved unchanged.
-This report incorporates the separately authorised L3.1 correction. No additional
-production access occurred. L4 remains on hold; no execution authority is implied.
+Historical assessment dated 7 December 2026; reconciled 11 December 2026.
+Original L3 production evidence and report are preserved unchanged. L3.1 is accepted
+and [L4 is accepted and technically complete within rehearsal-only scope](local-recovery-acceptance.md).
+The owner independently completed acquisition, transfer, isolated restoration and
+pre-bootstrap fidelity checks; closure inspection used existing local evidence only.
+See the [Infrastructure–Platform handover](local-recovery-platform-handover.md).
+No new production access, acquisition or transition is authorised.
 
-## Current disposition
+## Historical planning disposition and procedure
+
+The remainder preserves the pre-execution L3 assessment and conditional procedure,
+not current instructions to execute or a continuing hold on the completed rehearsal.
+Its pre-L4 acceptance/authority and temporary custody gates were resolved for that
+specific owner exercise as recorded in L4. Earlier predicted sizes/timings are
+estimates; use L4 for actual timings. Longer-term custody, future acquisitions and
+Platform transition/rollback acceptance still require explicit decisions/authority.
 
 The fixed-root implementation blocker is resolved in the accepted commit and targeted
 synthetic qualification: `/opt/cycling-platform` replaces the `/app` source path.
@@ -174,7 +185,7 @@ No staging, encryption, exclusion, transfer or service changes performed in L3.
 
 ## Conditional L4 owner procedure — DO NOT EXECUTE UNDER L3
 This is a sequential plan, not current authority. The layout correction is now
-implemented and synthetically qualified, awaiting owner acceptance. Replace TOOLS_REV
+implemented, synthetically qualified and L3.1 owner-accepted. Replace TOOLS_REV
 only with the separately accepted corrected commit, then bind/review exact hashes.
 All host/service/maintenance/credential-bearing operations are owner actions.
 Codex may prepare nonsecret commands/review evidence only within separately
@@ -317,4 +328,6 @@ root, targeted tests and related documentation, and executed the authorised synt
 checks. No additional production access, production mutation/acquisition/deployment,
 Platform modification, or push occurred during qualification. The owner subsequently
 accepted the L3.1 commit noted above. M2–M4 remain suspended.
-L4 and D.6.3 remain unauthorised. Stop for owner review.
+At the time of this planning assessment, L4 and D.6.3 required separate authority.
+The subsequently completed L4 rehearsal is accepted as linked above; this retained
+plan authorises neither another acquisition nor D.6.3 execution.

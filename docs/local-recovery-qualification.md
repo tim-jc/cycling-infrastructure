@@ -6,6 +6,11 @@ No production, real credentials, Platform modifications, Lima/spare-Pi work,
 maintenance operations, Infrastructure/Platform commit or push were performed. Disposable synthetic Git commits were created only inside qualification evidence to exercise exact-revision binding. M2–M4 remain suspended.
 
 Owner procedure: [local recovery acquisition](local-recovery-acquisition.md).
+Subsequent actual-estate rehearsal: [L4 acceptance and closure](local-recovery-acceptance.md),
+owner-accepted 11 December 2026. The synthetic results and historical gates below
+retain their original scope; L4 records the separately resolved rehearsal gates,
+actual timings and remaining transition/custody limitations. No synthetic evidence
+is retrospectively promoted into production evidence.
 This is the bounded owner-controlled maintenance profile, with an external record
 instead of an Admin attempt. It is not the enduring BE.1 admission implementation.
 
@@ -185,9 +190,14 @@ The identified L3 implementation blocker is resolved within this targeted synthe
 scope. Actual image matching and acquisition on the Pi remain unexecuted. The complete
 [L3 readiness report and conditional L4 procedure](local-recovery-readiness.md)
 preserve final image/configuration, drainage, custody, resource and owner-authority
-gates. L4 stays on hold pending owner review and separate execution authority.
+gates. L4 was subsequently authorised and completed by the owner; its 11 December
+rehearsal-only acceptance is recorded separately, without extending this synthetic scope.
 
-## Remaining acceptance gates
+## Historical pre-L4 gates and continuing boundaries
+
+These were the pre-execution gates. The [L4 record](local-recovery-acceptance.md)
+documents their separately accepted rehearsal disposition and remaining limitations;
+they are not an assertion that the completed L4 exercise is still on hold.
 
 - Pi Linux host/runtime, administrative credential/grant compatibility, exact deployed
   image/code/configuration, schema/query-plan and native client/options preflight.

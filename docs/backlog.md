@@ -14,11 +14,18 @@
   and closed at architectural design level on 6 December 2026. Platform interface
   agreement is complete against
   `0e7be52d0f4cc680f48f4b474f9e474ecb28ce50` with no material architectural
-  disagreement. FTWRL experimental qualification is accepted, but production
-  enforcement and compatibility remain unimplemented.
+  disagreement. FTWRL experimental qualification is accepted; enduring automated
+  admission/enforcement remains unimplemented. The separate L1–L4 local recovery
+  path was owner-accepted on 11 December 2026 for actual-estate rehearsal acquisition,
+  transfer, isolated restore and pre-bootstrap fidelity only. See the
+  [L4 acceptance record](local-recovery-acceptance.md) and
+  [Platform handover](local-recovery-platform-handover.md). This does not qualify
+  automated admission or replace the enduring design gates.
   Outstanding implementation, compatibility, qualification and deployment gates
-  remain in the design register. BE.2, D.6.3 Stage 2 and actual production
-  recovery-point acquisition remain unauthorised.
+  remain in the design register. BE.2 and further recovery acquisitions remain
+  unauthorised here; Platform owns separate D.6.3 Stage 2 commissioning and acceptance.
+  D.7 requires a fresh rollback acquisition under its own continuous maintenance
+  boundary, not the L4 rehearsal point. M2–M4 remain suspended, not abandoned.
 - Review obsolete legacy database grants and their dependencies before any
   withdrawal. Do not replicate the legacy grant in DB.2.
 - Investigate the backup diagnostic client's disabled server certificate
