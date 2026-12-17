@@ -47,6 +47,15 @@ mkdir -p "$TMP/bin"
 printf '%s\n' 'ID=raspbian' 'VERSION_CODENAME=bookworm' >"$TMP/os-release"
 cat >"$TMP/bin/sudo" <<'MOCK'
 #!/usr/bin/env bash
+if [[ "$1" == chown && "$2" == root:root && $# == 3 &&
+      "$3" == "${TEST_BOOTSTRAP_ROOT:-}" ]]; then
+  printf '%s\n' "$3" >>"$TEST_ROOT_CHOWN_LOG"
+  if [[ "$(id -u)" != 0 ]]; then
+    # Unprivileged developer fixture: record the requested privileged call.
+    # The Linux root fixture executes the real non-recursive chown.
+    exit 0
+  fi
+fi
 "$@"
 MOCK
 cat >"$TMP/bin/dpkg" <<'MOCK'
@@ -123,6 +132,22 @@ docker_env=(env BOOTSTRAP_EXPECTED_USER=tim BOOTSTRAP_SUDO_BIN="$TMP/bin/sudo" B
 
 # Directory stage preserves credential inode/content and MariaDB internals.
 current_user="$(id -un)"; current_group="$(id -gn)"; production_root="$TMP/srv/cycling"
+if [[ "$(id -u)" == 0 && "$(uname -s)" == Linux ]]; then
+  current_user=nobody
+  current_group="$(id -gn "$current_user")"
+fi
+export TEST_BOOTSTRAP_ROOT="$production_root" TEST_ROOT_CHOWN_LOG="$TMP/root-chown.log"
+: >"$TEST_ROOT_CHOWN_LOG"
+stat() {
+  # Only emulate the owner readback of the one privileged operation.
+  if [[ "$(id -u)" != 0 && "$1" == -c && "$2" == '%U:%G' &&
+        "$3" == "$TEST_BOOTSTRAP_ROOT" ]] && grep -Fxq "$3" "$TEST_ROOT_CHOWN_LOG"; then
+    printf '%s\n' root:root
+  else
+    command stat "$@"
+  fi
+}
+export -f stat
 inode_of() { stat -c '%i' "$1" 2>/dev/null || stat -f '%i' "$1"; }
 file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 file_owner() { stat -c '%U:%G' "$1" 2>/dev/null || stat -f '%Su:%Sg' "$1"; }
@@ -131,7 +156,24 @@ directory_env=(env BOOTSTRAP_EXPECTED_USER="$current_user" BOOTSTRAP_EXPECTED_GR
 printf '%s\n' 'SECRET=preserve-me' >"$production_root/config/platform/runtime.Renviron"; chmod 600 "$production_root/config/platform/runtime.Renviron"
 mkdir -p "$production_root/data/mariadb/mysql"; printf '%s\n' preserve >"$production_root/data/mariadb/mysql/marker"
 credential_inode="$(inode_of "$production_root/config/platform/runtime.Renviron")"; marker_inode="$(inode_of "$production_root/data/mariadb/mysql/marker")"
+mariadb_owner="$(file_owner "$production_root/data/mariadb")"; mariadb_mode="$(file_mode "$production_root/data/mariadb")"
+marker_owner="$(file_owner "$production_root/data/mariadb/mysql/marker")"
+chmod 0775 "$production_root"
+if [[ "$(id -u)" == 0 ]]; then chown "$current_user:$current_group" "$production_root"; fi
 "${directory_env[@]}" "$ROOT/bootstrap/40-create-directories.sh"
+[[ "$(grep -Fxc "$production_root" "$TEST_ROOT_CHOWN_LOG")" == 2 ]]
+[[ "$(file_owner "$production_root")" == root:root && "$(file_mode "$production_root")" == 755 ]]
+for dir in data logs logs/platform data/analytics/output; do
+  [[ "$(file_owner "$production_root/$dir")" == "$current_user:$current_group" ]]
+  [[ "$(file_mode "$production_root/$dir")" == 755 ]]
+done
+for dir in config config/platform config/analytics; do
+  [[ "$(file_owner "$production_root/$dir")" == "$current_user:$current_group" ]]
+  [[ "$(file_mode "$production_root/$dir")" == 700 ]]
+done
+[[ "$(file_owner "$production_root/data/mariadb")" == "$mariadb_owner" ]]
+[[ "$(file_mode "$production_root/data/mariadb")" == "$mariadb_mode" ]]
+[[ "$(file_owner "$production_root/data/mariadb/mysql/marker")" == "$marker_owner" ]]
 [[ "$(inode_of "$production_root/config/platform/runtime.Renviron")" == "$credential_inode" ]]; grep -q 'SECRET=preserve-me' "$production_root/config/platform/runtime.Renviron"
 [[ "$(file_mode "$production_root/config/platform")" == 700 ]]
 [[ "$(file_mode "$production_root/config/platform/runtime.Renviron")" == 600 ]]

@@ -178,6 +178,8 @@ docker info >/dev/null
 Stop unless `hostname` is the intended recovery target, `id` includes the
 `docker` group, and `docker info` succeeds without `sudo`.
 
+Stage 40 sets the **top-level directory** `/srv/cycling` to `root:root` mode `0755`. This preserves traversal for the runtime account while preventing it from replacing the root-controlled D.7 maintenance directory. On a rebuilt host, verify this before D.7 admission. Do not recursively change ownership: the data, log and configuration paths retain their existing service owners and modes.
+
 Bootstrap creates an empty `runtime.Renviron` only if absent. `/srv/cycling/config/platform` is dedicated to this one file, owned by `tim` with mode `0700`; the file uses mode `0600`. It also creates the dedicated analytics paths `/srv/cycling/config/analytics` (`0700`) and `/srv/cycling/data/analytics/output` (`0755`) as `tim:tim`. It deliberately does not create `cloudflare.env`, because only a verified recovery asset or deliberate credential installation may supply that secret. It does not create `.env`, overwrite runtime credentials, start MariaDB, restore data or enable application cron.
 
 Verify:
@@ -191,7 +193,7 @@ timedatectl status
 ls -ld /srv/cycling/data/mariadb /srv/cycling/logs/platform \
   /srv/cycling/config/platform /srv/cycling/config/analytics \
   /srv/cycling/data/analytics/output
-stat -c '%U %G %a %n' /srv/cycling/config/platform/runtime.Renviron
+stat -c '%U %G %a %n' /srv/cycling /srv/cycling/config/platform/runtime.Renviron
 ```
 
 ## Phase 3 — Restore static deployment configuration

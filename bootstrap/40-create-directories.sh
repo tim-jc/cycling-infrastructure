@@ -18,7 +18,10 @@ grafana_gid="${GRAFANA_CONTAINER_GID:-472}"
 mariadb_directory_was_created=false
 [[ -d "$mariadb_dir" ]] || mariadb_directory_was_created=true
 "$bootstrap_sudo" mkdir -p "$mariadb_dir" "$grafana_dir" "$bootstrap_production_root/logs/platform" "$platform_config_dir" "$analytics_config_dir" "$analytics_output_dir"
-"$bootstrap_sudo" chown "$bootstrap_expected_user:$bootstrap_expected_group" "$bootstrap_production_root" "$bootstrap_production_root/data" "$bootstrap_production_root/logs" "$bootstrap_production_root/logs/platform" "$bootstrap_production_root/config" "$platform_config_dir" "$analytics_config_dir" "$analytics_output_dir"
+# Protect the maintenance path from replacement by an ordinary runtime user.
+# Only the top-level inode is root-owned; keep the existing child rules.
+"$bootstrap_sudo" chown root:root "$bootstrap_production_root"
+"$bootstrap_sudo" chown "$bootstrap_expected_user:$bootstrap_expected_group" "$bootstrap_production_root/data" "$bootstrap_production_root/logs" "$bootstrap_production_root/logs/platform" "$bootstrap_production_root/config" "$platform_config_dir" "$analytics_config_dir" "$analytics_output_dir"
 "$bootstrap_sudo" chmod 0755 "$bootstrap_production_root" "$bootstrap_production_root/data" "$bootstrap_production_root/logs" "$bootstrap_production_root/logs/platform" "$analytics_output_dir"
 "$bootstrap_sudo" chmod 0700 "$bootstrap_production_root/config" "$platform_config_dir" "$analytics_config_dir"
 "$bootstrap_sudo" chown "$grafana_uid:$grafana_gid" "$grafana_dir"
@@ -44,7 +47,9 @@ unexpected_entry="$(find "$platform_config_dir" -mindepth 1 -maxdepth 1 ! -name 
 [[ -z "$unexpected_entry" ]] || stage_fail "$platform_config_dir must be dedicated to runtime.Renviron; unexpected entry: $unexpected_entry"
 file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 file_owner() { stat -c '%U:%G' "$1" 2>/dev/null || stat -f '%Su:%Sg' "$1"; }
-for directory in "$bootstrap_production_root" "$bootstrap_production_root/data" "$bootstrap_production_root/logs" "$bootstrap_production_root/logs/platform" "$analytics_output_dir"; do
+[[ "$(file_owner "$bootstrap_production_root")" == root:root && "$(file_mode "$bootstrap_production_root")" == 755 ]] ||
+  stage_fail "$bootstrap_production_root must be root:root mode 0755 for the D.7 maintenance boundary."
+for directory in "$bootstrap_production_root/data" "$bootstrap_production_root/logs" "$bootstrap_production_root/logs/platform" "$analytics_output_dir"; do
   [[ "$(file_owner "$directory")" == "$bootstrap_expected_user:$bootstrap_expected_group" && "$(file_mode "$directory")" == 755 ]] || stage_fail "$directory must be $bootstrap_expected_user:$bootstrap_expected_group mode 0755."
 done
 for directory in "$bootstrap_production_root/config" "$platform_config_dir" "$analytics_config_dir"; do
