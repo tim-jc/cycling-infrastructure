@@ -1,0 +1,9 @@
+# Install reviewed bytes as /srv/cycling/config/d7/routine.compose.yml.
+# D7_PLATFORM_IMAGE is the independently verified local immutable image ID.
+services:
+  cycling-platform:
+    image: "${D7_PLATFORM_IMAGE:?D7 routine requires a pinned Platform image ID}"
+    pull_policy: never
+    volumes:
+      - /srv/cycling/config/d7/routine:/routine:ro
+      - /srv/cycling/maintenance:/d7-maintenance:ro

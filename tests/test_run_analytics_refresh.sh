@@ -8,7 +8,7 @@ mkdir -p "$TMP/bin" "$TMP/compose" "$TMP/logs" "$TMP/output/index_files" "$TMP/r
 printf '%s\n' 'NTFY_TOPIC=platform-topic-must-not-be-used' 'CYCLING_ANALYTICS_NTFY_TOPIC=analytics-topic' 'NTFY_BASE_URL=https://notify.invalid' >"$TMP/compose/.env"
 CALLS="$TMP/calls"
 CRONTAB_STATE="$TMP/crontab"
-export CALLS CRONTAB_STATE MOCK_OUTPUT_FILE="$TMP/output/index.html" MOCK_NOTIFICATION_BODY="$TMP/notification-body" MOCK_NOTIFICATION_ARGS="$TMP/notification-args"
+export CALLS CRONTAB_STATE MOCK_NOTIFICATION_BODY="$TMP/notification-body" MOCK_NOTIFICATION_ARGS="$TMP/notification-args"
 
 cat >"$TMP/bin/compose" <<'MOCK'
 #!/usr/bin/env bash
@@ -18,7 +18,12 @@ context_dir=""
 context_target=""; next_refresh=""
 while (($#)); do
   case "$1" in
-    --volume) context_dir="${2%%:*}"; shift 2 ;;
+    --volume)
+      case "$2" in
+        *:/app/output:rw) MOCK_OUTPUT_FILE="${2%%:*}/index.html" ;;
+        *:/run/cycling-analytics-notification:rw) context_dir="${2%%:*}" ;;
+      esac
+      shift 2 ;;
     --env)
       [[ "$2" == DASHBOARD_NOTIFICATION_CONTEXT_FILE=* ]] && context_target="$2"
       [[ "$2" == CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=* ]] && next_refresh="${2#*=}"
@@ -28,6 +33,10 @@ while (($#)); do
   esac
 done
 printf '%s\n' 'analytics container output'
+if [[ "${MOCK_PARTIAL:-no}" == yes ]]; then
+  printf '%s\n' 'partial output' >"$MOCK_OUTPUT_FILE"
+  if [[ "${MOCK_INTERRUPT:-no}" == yes ]]; then kill -TERM "$PPID"; fi
+fi
 if [[ "${MOCK_COMPOSE_STATUS:-0}" == 0 ]]; then
   if [[ "${MOCK_WRITE_CONTEXT:-yes}" == yes ]]; then
     [[ "$context_target" == 'DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt' ]]
@@ -89,7 +98,6 @@ invoke_wrapper() {
   COMPOSE_DIR="$TMP/compose" \
   COMPOSE_WRAPPER="$TMP/bin/compose" \
   LOG_DIR="$TMP/logs" \
-  OUTPUT_FILE="$TMP/output/index.html" \
   DEPLOY_LOCK_DIR="$TMP/analytics-deploy.lock" \
   RENDER_LOCK_DIR="$TMP/analytics-render.lock" \
   RESTORE_LOCK_DIR="$TMP/restore.lock" \
@@ -122,7 +130,7 @@ MOCK_COMPOSE_STATUS=0 invoke_wrapper
 status=$?
 [[ "$status" == 0 ]]
 assert_runtime_clean
-grep -q '^compose run --rm --volume .*:/run/cycling-analytics-notification:rw --env DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt --env CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=not scheduled cycling-analytics$' "$CALLS"
+grep -q '^compose run --rm --volume .*:/run/cycling-analytics-notification:rw --volume .*:/app/output:rw --env DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt --env CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=not scheduled cycling-analytics$' "$CALLS"
 grep -q 'analytics container output' "$TMP/logs/analytics_refresh.log"
 grep -q 'START =====' "$TMP/logs/analytics_refresh.log"
 grep -q 'END status=0' "$TMP/logs/analytics_refresh.log"
@@ -262,3 +270,24 @@ ANALYTICS_TEST_SECRET=must-not-appear MOCK_COMPOSE_STATUS=0 invoke_wrapper
 if grep -R -q 'must-not-appear' "$TMP/logs" "$MOCK_NOTIFICATION_BODY" "$MOCK_NOTIFICATION_ARGS"; then echo 'runtime secret leaked' >&2; exit 1; fi
 
 printf '%s\n' 'analytics refresh runtime tests: passed'
+
+for interruption in no yes; do
+  reset_case
+  mkdir "$TMP/output/index_files"
+  printf 'previous dashboard\n' >"$TMP/output/index.html"
+  printf 'previous asset\n' >"$TMP/output/index_files/previous.js"
+  expected=42
+  [[ "$interruption" == no ]] || expected=143
+  status=0
+  (MOCK_PARTIAL=yes MOCK_INTERRUPT="$interruption" MOCK_COMPOSE_STATUS=42 invoke_wrapper) || status=$?
+  [[ "$status" == "$expected" ]]
+  [[ "$(cat "$TMP/output/index.html")" == 'previous dashboard' ]]
+  [[ "$(cat "$TMP/output/index_files/previous.js")" == 'previous asset' ]]
+  ! grep -q '^publisher ' "$CALLS"
+  assert_runtime_clean
+done
+MOCK_COMPOSE_STATUS=0 invoke_wrapper
+[[ "$(cat "$TMP/output/index.html")" == '<html>fresh dashboard</html>' ]]
+[[ -s "$TMP/output/index_files/app.js" && ! -e "$TMP/output/index_files/previous.js" ]]
+[[ -z "$(find "$TMP" -maxdepth 1 -name '.analytics-render.*' -print -quit)" ]]
+printf '%s\n' D7_ANALYTICS_ATOMIC_PUBLICATION_VERIFIED

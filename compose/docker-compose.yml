@@ -6,6 +6,7 @@ services:
     entrypoint: ["/usr/local/bin/cycling-guarded-entrypoint.sh"]
     command:
       - mariadbd
+      - --max-allowed-packet=50331648
 
     environment:
       MARIADB_USER: "${MARIADB_USER}"
@@ -120,8 +121,8 @@ services:
       # out of runtime.Renviron so there is one effective source of truth.
       MARIADB_HOST: mariadb
       MARIADB_PORT: "3306"
-    volumes:
-      - /srv/cycling/data/analytics/output:/app/output
+    # The refresh wrapper supplies a private writable /app/output mount.
+    # Standalone runs cannot write the published host directory.
     restart: "no"
 
   cloudflare-pages-publisher:

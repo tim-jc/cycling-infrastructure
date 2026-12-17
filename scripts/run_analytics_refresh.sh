@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Persistent operational exclusion; /tmp job locks alone do not survive reboot.
+if [[ -e /srv/cycling/maintenance/hold || -L /srv/cycling/maintenance/hold ||
+      -e /srv/cycling/maintenance/active.json || -L /srv/cycling/maintenance/active.json ]]; then
+  printf '%s\\n' D7_MAINTENANCE_EXCLUDED >&2
+  exit 75
+fi
+
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export LANG="C.UTF-8"
 export LC_ALL="C.UTF-8"
@@ -15,7 +22,6 @@ COMPOSE_WRAPPER="${COMPOSE_WRAPPER:-/home/tim/cycling-infrastructure/scripts/com
 LOG_DIR="${LOG_DIR:-/home/tim/cycling-infrastructure/logs}"
 LOG_FILE="${LOG_FILE:-$LOG_DIR/analytics_refresh.log}"
 OUTPUT_DIR="${ANALYTICS_OUTPUT_DIR:-/srv/cycling/data/analytics/output}"
-OUTPUT_FILE="${OUTPUT_FILE:-$OUTPUT_DIR/index.html}"
 PUBLISHER="${ANALYTICS_PUBLISHER:-$SCRIPT_DIR/publish_analytics.sh}"
 DEPLOY_LOCK_DIR="${DEPLOY_LOCK_DIR:-/tmp/cycling-analytics-deployment.lock}"
 RENDER_LOCK_DIR="${RENDER_LOCK_DIR:-/tmp/cycling-analytics-render.lock}"
@@ -28,6 +34,7 @@ CONTEXT_CONTAINER_DIR="/run/cycling-analytics-notification"
 CONTEXT_CONTAINER_FILE="$CONTEXT_CONTAINER_DIR/context.txt"
 LOCK_ACQUIRED=false
 CONTEXT_DIR=""
+RENDER_DIR=""
 
 timestamp() {
   "${DATE_BIN:-date}" -Is
@@ -88,8 +95,11 @@ send_notification() {
 cleanup() {
   local status=$?
   if [[ -n "$CONTEXT_DIR" ]]; then
-    rm -f -- "$CONTEXT_DIR/context.txt" "$CONTEXT_DIR/success.txt" "$CONTEXT_DIR/failure.txt" "$CONTEXT_DIR/output-start.marker"
+    rm -f -- "$CONTEXT_DIR/context.txt" "$CONTEXT_DIR/success.txt" "$CONTEXT_DIR/failure.txt"
     rmdir "$CONTEXT_DIR" 2>/dev/null || true
+  fi
+  if [[ -n "$RENDER_DIR" ]]; then
+    rm -rf -- "$RENDER_DIR" || true
   fi
   if [[ "$LOCK_ACQUIRED" == true ]]; then
     rmdir "$RENDER_LOCK_DIR" 2>/dev/null || true
@@ -97,6 +107,8 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mkdir -p "$LOG_DIR"
 touch "$LOG_FILE"
@@ -139,14 +151,19 @@ if command -v "$CRONTAB_BIN" >/dev/null 2>&1 &&
   }
 fi
 
-output_marker="$CONTEXT_DIR/output-start.marker"
-touch "$output_marker"
+# The candidate and live directory must be on the same filesystem for
+# atomic exchange. The private parent also keeps renders out of readers' paths.
+[[ -d "$OUTPUT_DIR" && ! -L "$OUTPUT_DIR" ]] || { log "Published directory is absent or unsafe."; exit 1; }
+output_parent="$(cd "$(dirname "$OUTPUT_DIR")" && pwd -P)"
+RENDER_DIR="$(mktemp -d "$output_parent/.analytics-render.XXXXXXXX")"
+mkdir -m 0755 "$RENDER_DIR/site"
 
 printf '===== %s START =====\n' "$(timestamp)" >>"$LOG_FILE"
 status=0
 failure_stage="render"
 if "$COMPOSE_WRAPPER" run --rm \
   --volume "$CONTEXT_DIR:$CONTEXT_CONTAINER_DIR:rw" \
+  --volume "$RENDER_DIR/site:/app/output:rw" \
   --env "DASHBOARD_NOTIFICATION_CONTEXT_FILE=$CONTEXT_CONTAINER_FILE" \
   --env "CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=$next_refresh_text" \
   cycling-analytics >>"$LOG_FILE" 2>&1; then
@@ -156,12 +173,11 @@ else
 fi
 
 if (( status == 0 )); then
-  if [[ ! -f "$OUTPUT_FILE" || ! -s "$OUTPUT_FILE" || ! "$OUTPUT_FILE" -nt "$output_marker" ]]; then
+  # The renderer validates HTML references against dependencies. Independently
+  # check the fresh filesystem tree, then expose it in one namespace operation.
+  if ! python3 "$SCRIPT_DIR/promote_analytics_output.py" "$RENDER_DIR/site" "$OUTPUT_DIR" >>"$LOG_FILE" 2>&1; then
     status=1
-    log "Output validation failed: $OUTPUT_FILE must be a non-empty regular file newer than this refresh start."
-  elif [[ ! -d "$OUTPUT_DIR/index_files" || -z "$(find "$OUTPUT_DIR/index_files" -mindepth 1 -type f -print -quit)" ]]; then
-    status=1
-    log "Output validation failed: $OUTPUT_DIR/index_files must contain supporting files."
+    log "Output validation failed or atomic promotion unavailable; Cloudflare publication withheld."
   fi
 fi
 

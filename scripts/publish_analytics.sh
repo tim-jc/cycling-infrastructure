@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -e /srv/cycling/maintenance/hold || -L /srv/cycling/maintenance/hold ||
+      -e /srv/cycling/maintenance/active.json || -L /srv/cycling/maintenance/active.json ]]; then
+  printf '%s\n' D7_MAINTENANCE_EXCLUDED >&2
+  exit 75
+fi
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" LANG="C.UTF-8" LC_ALL="C.UTF-8"
 umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -38,11 +38,7 @@ jq -e --arg context "$ANALYTICS_ROOT" '
   ($analytics.environment.MARIADB_PORT == "3306") and
   ($analytics.environment.MARIADB_NAME == "cycling_platform_gold") and
   ($analytics.environment.CARTO_BASEMAP_API_KEY == "not-a-real-key") and
-  ($analytics.volumes | any(
-    .type == "bind" and
-    .source == "/srv/cycling/data/analytics/output" and
-    .target == "/app/output"
-  )) and
+  (($analytics.volumes // []) | length == 0) and
   ($analytics.networks.default == null)
 ' "$TMP/rendered.json" >/dev/null
 

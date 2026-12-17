@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Persistent operational exclusion; /tmp job locks alone do not survive reboot.
+if [[ -e /srv/cycling/maintenance/hold || -L /srv/cycling/maintenance/hold ||
+      -e /srv/cycling/maintenance/active.json || -L /srv/cycling/maintenance/active.json ]]; then
+  printf '%s\\n' D7_MAINTENANCE_EXCLUDED >&2
+  exit 75
+fi
+
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export LANG="C.UTF-8"
 export LC_ALL="C.UTF-8"
