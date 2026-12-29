@@ -9,11 +9,12 @@ health, run ETL, own Raw/Silver/Gold data, or replace ntfy.
 The source-controlled `Platform Operations` dashboard is one operational entry
 point with three sections:
 
-* **Current health** presents governed platform, daily-pipeline and backup
+* **Current health** presents governed platform, routine and backup
   health without recalculating their classifications;
 * **Current operational debt** lists current non-healthy conditions, including
   `UNKNOWN`, from the governed debt contract;
-* **Recent execution history** presents daily pipeline runs, the phases of one
+* **Recent execution history** presents routine runs with separate cycling
+  publication and execution outcomes, the outcome of one
   selected run, validation history, backup attempts/recovery points and Google
   Health ingestion failures/recoveries.
 
@@ -67,10 +68,10 @@ helper streams the current checked-out reconciliation source into MariaDB;
 this avoids executing an older file-bind inode retained by a running container
 after an immutable Git checkout.
 
-The daily-pipeline health stat reads the `latest_daily_pipeline` condition from
+The routine health stat reads the `latest_routine` condition from
 `v_operational_debt_latest`. It does not select a run by ID. The pipeline-run
 dashboard variable is only a history drill-down: it is populated by recent
-daily runs and filters `v_pipeline_phase_history`. Single-value SQL-string
+routine runs and filters `v_pipeline_run_history`. Single-value SQL-string
 interpolation plus an unsigned cast prevents arbitrary SQL substitution.
 
 Validation execution, governed outcome and health remain separate columns.
@@ -150,7 +151,7 @@ unchanged and no Grafana alert rules exist.
 
 Verify all eight view contracts with the protected reader and compare the
 three current-health values and non-healthy debt rows directly with Admin.
-Confirm the pipeline selector changes only the phase table, `UNKNOWN` remains
+Confirm the pipeline selector changes only the routine evidence table, `UNKNOWN` remains
 visible, and recovered Google Health incidents remain in history.
 
 The Google Health recovery view performs interval-coverage work before the

@@ -57,14 +57,7 @@ Infrastructure must back up and restore the file without inspecting or logging i
 
 The platform image must remain compatible with this non-root execution contract. Its renv library is restored without root-cache symlinks and made runtime-readable during the image build; a runtime attempt to bootstrap packages into `/opt/cycling-platform/renv/library` indicates an invalid image and must fail deployment.
 
-Application notifications own success and failure reporting after
-`run_daily_platform.R` has initialized. The host daily wrapper owns the outer
-boundary: if Compose exits non-zero before the application confirms that its
-failure notification was sent, the wrapper sends one concise ntfy alert using
-`NTFY_TOPIC` (and optional `NTFY_BASE_URL`) from `compose/.env`. It includes only
-the physical host, pipeline, exit status, timestamp and fixed failure context;
-logs and secrets are never transmitted. A notification transport error is
-logged but never replaces the original container exit status.
+The scheduled routine records a private invocation receipt and only calls Analytics after verified Platform publication. Its wrapper sends a best-effort failure notice for maintenance exclusion, admission and withheld or uncertain publication. Inspect the receipt and durable status on failure. A scheduler that never starts cannot send this notice: check the Grafana routine health panel or `v_routine_health_latest` independently. No alert rule is installed. Backup health remains independent.
 
 If drift is detected, first ensure no platform job is running. Record a SHA-256 digest without displaying the file, repair only ownership and mode with `sudo chown tim:tim` and `sudo chmod 0600`, then confirm the digest is unchanged and rerun preflight. The detailed incident-safe sequence is in [Runtime Credential Backup and Recovery](runtime-credential-recovery.md).
 
@@ -98,12 +91,7 @@ cd /home/tim/cycling-infrastructure
 ./scripts/deploy_platform.sh
 ```
 
-Run jobs manually:
-
-```bash
-/home/tim/cycling-infrastructure/scripts/run_daily_platform.sh
-/home/tim/cycling-infrastructure/scripts/run_platform_validation.sh
-```
+For an ordinary release use the [deployment procedure](#ordinary-platform-deployment). Do not run the legacy daily or standalone Validation scripts as routine substitutes.
 
 ### Deploy cycling-analytics
 
@@ -144,14 +132,16 @@ cd /home/tim/cycling-infrastructure
 ./scripts/run_analytics_refresh.sh
 ```
 
-The wrapper refuses analytics deployment and database-restore locks, then
-atomically acquires `/tmp/cycling-analytics-render.lock`. That lock covers both
-rendering and publication. A duplicate render is
-a harmless zero-status skip; deployment or restore contention is a non-zero
-operational failure. Platform daily, validation and deployment locks do not
-block this read-only database consumer.
+Manual refresh takes the daily lock and checks the latest durable cycling
+publication, not the last successful run. A withheld or open invocation,
+outstanding reconciliation, maintenance or a conflicting writer blocks it.
+The daily wrapper instead verifies its exact new invocation and retains
+the same lock through rendering and publication. Analytics reads multiple
+queries; releasing exclusion earlier could mix revisions. Manual writers
+must remain excluded. The render lock also excludes overlapping publication.
 
-Execution remains `scripts/compose.sh run --rm cycling-analytics`. The wrapper
+Execution uses `scripts/compose.sh run --rm --no-deps cycling-analytics`.
+MariaDB must already be available; refresh does not start dependencies. The wrapper
 adds one private temporary bind mount for the application-produced notification
 context, captures container output in `logs/analytics_refresh.log`, and removes
 the context and render lock on exit. After validating fresh, complete output it
@@ -202,27 +192,281 @@ runtime validation passing.
 
 The MariaDB script under `compose/mariadb/init` runs only for a new, empty MariaDB data directory. It must not be used to recreate existing production data.
 
-For normal application upgrades, use `scripts/deploy_platform.sh`; it fetches origin and defaults to the freshly fetched `origin/main`. Supply `--ref BRANCH_TAG_OR_COMMIT` for deterministic recovery/rehearsal or a previously accepted SHA for rollback.
+## Ordinary Platform deployment
 
-A completed deployment has these mandatory gates:
+Use the clean Git checkouts on cycling-prod as tim. Confirm the intended revision and active release, no maintenance or unresolved work, and the current production Compose project. The owner must review the diff for compatibility: no database, Reference, product-semantic or invalidation changes. A path check cannot establish semantic compatibility. Keep the previous image and exact protected authority/baseline bytes in private custody before activation.
 
-1. build the `cycling-platform` image from the resolved commit;
-2. run `docker compose config --quiet` without printing interpolated secrets;
-3. require the existing MariaDB service to be healthy;
-4. verify the physical Reference database and application grant are ready;
-5. run `Rscript bootstrap_platform.R` through Compose, including checksum verification and unapplied migrations;
-6. run the platform aggregate `Rscript scripts/reference/publish_reference_data.R` through Compose;
-7. run `Rscript run_platform_validation.R --publication` through Compose.
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cd /home/tim/cycling-infrastructure
+  test "$(hostname -s)" = cycling-prod
+  test "$(id -un)" = tim
+  for tool in git docker jq sha256sum sudo; do command -v "$tool" >/dev/null; done
+  export COMPOSE_PROJECT_NAME="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' cycling-mariadb)"
+  [[ "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+  out="$(mktemp -d "$HOME/routine-release.XXXXXXXX")"
+  cp /srv/cycling/config/d7/routine/{authority,baseline}.json "$out/"
+  sha256sum "$out/"*.json
+  printf 'Previous release evidence: %s\n' "$out"
+  ./scripts/deploy_platform.sh --evidence-file "$out/deployment.txt"
+  sha256sum /srv/cycling/config/d7/routine/{authority,baseline}.json
+  cmp "$out/baseline.json" /srv/cycling/config/d7/routine/baseline.json
+)
+```
 
-The script stops at the first failure and reports the failed stage. Only after every gate passes does it print `Deployment ready`. Bootstrap is idempotent, but migrations can still be consequential. Reference publication is mandatory and idempotent when repository-owned data is unchanged; a failure leaves deployment incomplete and is retried by rerunning the same deployment after correcting the platform data or publisher defect. No automatic database rollback is attempted.
+The default ref is freshly fetched `origin/main`; use `--ref FULL_COMMIT` for a reviewed explicit revision. Check the printed candidate revision, immutable image, entry/config/material hashes and unchanged baseline. Enter the exact proposed authority digest only after approving the compatible release. Require `ROUTINE_RELEASE_ACTIVATED`. The script does not run ingestion, rewrite cron or replace the baseline.
 
-Infrastructure decides when to invoke only the aggregate publisher and propagates its status. `cycling-platform` owns the datasets, YAML parsing, transactions, reconciliation and validation behind that interface, so adding a future Reference dataset requires no infrastructure change. No separate planned-events publication command is normally required. Reference publication is deployment-only: it is not added to ingestion, the daily pipeline, cron or validation scheduling.
+A failed build or admission leaves the active authority intact, even if the checkout and base image changed. After an activation error, inspect the installed digest before doing anything else. Do not blindly retry or retag an image. Rollback requires a compatible ledger, runtime, product versions and durable state; an old image alone is insufficient. Confirm the first new routine receipt and matching durable SUCCESS, then the dependent Analytics publication.
 
-Any ref selected for deployment or rollback must contain the aggregate publisher entry point. An older ref that predates this deployment contract will fail the mandatory Reference publication gate and cannot be declared ready without a separately reviewed compatibility decision.
+For ordinary runs, the wrapper accepts a fresh verified cycling marker with
+matching durable SUCCESS, or exit 2 with terminal FAILED and
+`google_health_failed_cycling_ready`. It runs Analytics in both cases and
+preserves the Health failure. A render failure does not change Platform's row.
+For initial release acceptance still require full SUCCESS before restoring schedules.
 
-The checked-out code, built image, schema migrations, Reference publication and publication checks form one compatibility unit. Deployment never runs ingestion, transformations, notifications, the daily pipeline, or cron installation. Schedule activation remains separate.
+### Database deployment
 
-Deployment holds `/tmp/cycling-platform-deployment.lock`; the managed daily, validation, and database-restore wrappers refuse to overlap it. It also refuses existing managed-operation locks or a running platform Compose container. Secret-free evidence is appended to `/home/tim/cycling-infrastructure/logs/platform_deployment.log`, including timestamps, host, infrastructure/platform commits, image identity, Reference publication, and gate results.
+**29–31 December: initial combined release.** Use Bash; stop on any refusal or unexpected output. Keep private evidence and independently retain the input and output pins. The old pinned cron entry must be suspended **before** switching Infrastructure; do not run the separate code-only conversion below.
+
+1. On the Mac review both full diffs against Platform `8c1a21fb89ca1c041668f6792f615ca0d3d207c5` and Infrastructure `fd085784811f0a6ce1351648321624368a424a17`. Include the new 036 file, check staged inventories and `git diff --cached --check`. Confirm achievement delivery remains disabled (`achievement_delivery_from: null`). Before accepting retirement, run the read-only SQL in Platform `docs/strava_history_operator.md` and `docs/strava_historical_operational_readiness.md` on the Pi and check private grants and outcomes as directed. Stop if any obligation remains. Do not infer closure from a later SUCCESS alone.
+
+2. Commit the reviewed Platform runtime, 036, tests and docs together, then the matching Infrastructure changes separately. Check each clean checkout, intended GitHub origin, fresh remote main and exact outgoing range. Publish Platform first and Infrastructure second by normal fast-forward push. Verify both remote heads. Do not deploy between pushes.
+
+3. **Pi, read only.** Reconcile the checkout, active image, authority and baseline against independent evidence. Check actual schedules, services, storage, locks and ledger. Review privately; never print environment variables or credentials.
+
+```bash
+(
+  set -euo pipefail
+  cd /home/tim/cycling-infrastructure
+  test "$(hostname -s)" = cycling-prod
+  test "$(id -un)" = tim
+  for repo in . ../cycling-platform; do
+    git -C "$repo" status -sb
+    git -C "$repo" rev-parse HEAD
+    test -z "$(git -C "$repo" status --porcelain)"
+  done
+  crontab -l
+  docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
+  docker inspect -f '{{.Id}} {{.Image}} {{.State.Health.Status}}' cycling-mariadb
+  df -h /home/tim /srv/cycling
+  df -i /home/tim /srv/cycling
+  free -h
+  sha256sum /srv/cycling/config/d7/routine/{authority,baseline}.json
+  docker exec -i cycling-mariadb sh -ec '
+    export MYSQL_PWD="${MARIADB_PASSWORD:?}"
+    exec mariadb --no-defaults --protocol=socket --user="${MARIADB_USER:?}" --batch
+  ' <<'SQL'
+START TRANSACTION READ ONLY;
+SELECT migration_version,migration_filename,migration_checksum
+FROM cycling_platform_admin.schema_migration ORDER BY migration_version;
+SELECT pipeline_run_id,pipeline_name,run_status,completed_at
+FROM cycling_platform_admin.pipeline_run ORDER BY pipeline_run_id DESC LIMIT 5;
+ROLLBACK;
+SQL
+)
+```
+
+Expect the exact 001–035 prefix. Use the same protected client for the retirement, drainage and Health queries. Confirm the old checkout and immutable image correspond to the admitted release, not simply the latest Git head. Record the observed IDs and approved pins. Check other timers, manual writers and readers. Reserve space for both image exports, dumps and verification.
+
+4. **Pi, owner-approved maintenance.** Use the existing helper before changing the checkout. Save and remove only the exact old line. Preserve the previous records and suspended schedule; retain the printed directory for all subsequent steps.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cd /home/tim/cycling-infrastructure
+  test "$(hostname -s)" = cycling-prod
+  test "$(id -un)" = tim
+  project="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' cycling-mariadb)"
+  [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+  read -r -p 'Old admitted image ID: ' image
+  read -r -p 'Independent old authority SHA-256: ' pin
+  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ && "$pin" =~ ^[a-f0-9]{64}$ ]]
+  out="$(mktemp -d "$HOME/database-release.XXXXXXXX")"
+  printf 'Retain evidence directory: %s\n' "$out"
+  cp /srv/cycling/config/d7/routine/{authority,baseline}.json "$out/"
+  printf '%s  %s\n' "$pin" "$out/authority.json" | sha256sum -c -
+  crontab -l >"$out/crontab.before"
+  old="0 2,20 * * * COMPOSE_PROJECT_NAME=$project COMPOSE_WRAPPER=/srv/cycling/config/d7/analytics-compose-no-deps.sh $PWD/scripts/run_d7_routine.sh $pin $image >> /srv/cycling/logs/platform/d7-scheduled.log 2>&1"
+  test "$(grep -Fxc "$old" "$out/crontab.before")" = 1
+  awk -v line="$old" '$0!=line' "$out/crontab.before" >"$out/crontab.suspended"
+  sudo bash ./scripts/d7_maintenance.sh enter OWNER_AUTHORISE_D7_HOLD
+  crontab -l | cmp - "$out/crontab.before"
+  crontab "$out/crontab.suspended"
+  crontab -l | cmp - "$out/crontab.suspended"
+)
+```
+
+Require `D7_HOLD_INSTALLED_DRAIN_AND_VERIFY`. Suspend other relevant jobs, Mac backup agents and readers according to [matched acquisition](local-recovery-acquisition.md). Verify drainage including transactions, DDL and lock owners. Recheck retirement conditions under exclusion. Preserve Stage and [credential custody](runtime-credential-recovery.md) separately.
+
+**Pi, still held.** Fast-forward only Infrastructure. Keep Platform at the admitted release for capture. Prepare the private owner assertions file described in matched acquisition, with the actual maintenance timestamp and approved configuration. Run inside tmux. Use the previously verified host and database identities, not a mutable image tag.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cd /home/tim/cycling-infrastructure
+  test "$(hostname -s)" = cycling-prod
+  test -d /srv/cycling/maintenance/hold
+  test -z "$(git status --porcelain)"
+  read -r -p 'Approved Infrastructure commit: ' infra
+  read -r -p 'Previous admitted Platform revision: ' rev
+  read -r -p 'Previous immutable Platform image: ' image
+  read -r -p 'Approved database container ID and image ID (space separated): ' db dbimage
+  read -r -p 'Private release evidence directory: ' out
+  [[ "$infra" =~ ^[0-9a-f]{40}$ && "$out" == /home/tim/database-release.* ]]
+  test -f "$out/preparation.json"
+  test "$(git -C ../cycling-platform rev-parse HEAD)" = "$rev"
+  test "$(docker inspect -f '{{.Id}} {{.Image}}' cycling-mariadb)" = "$db $dbimage"
+  git fetch origin main
+  test "$(git rev-parse origin/main)" = "$infra"
+  git merge --ff-only "$infra"
+  test "$(git rev-parse HEAD)" = "$infra"
+  python3 -IB scripts/local_recovery_capture.py capture "$out/matched" \
+    --context default --endpoint unix:///var/run/docker.sock --host cycling-prod \
+    --container "$db" --database-image "$dbimage" --platform-image "$image" \
+    --platform-repo /home/tim/cycling-platform --revision "$rev" \
+    --prefix "$(date -u +%Y-%m-%d_%H%M%S)" --preparation "$out/preparation.json" \
+    --acquire-seconds 10 --capture-seconds 300 --cancel-seconds 10 --reserve-bytes 1073741824
+  cd "$out/matched"
+  sha256sum package.json execution.json PACKAGE-SHA256SUMS
+)
+```
+
+Require `L2_ACQUISITION_COMPLETE`. Use these bounds only if approved for the observed estate. Independently retain all three digests. **Mac:** use the reviewed Infrastructure checkout and a new private destination on the approved encrypted volume.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  read -r -p 'Reviewed Mac Infrastructure checkout: ' repo
+  read -r -p 'Approved private Mac custody parent: ' parent
+  read -r -p 'Exact Pi release evidence directory: ' out
+  [[ "$out" =~ ^/home/tim/database-release\.[a-zA-Z0-9]+$ ]]
+  dest="$(mktemp -d "$parent/production.XXXXXXXX")"
+  scp -rp -o StrictHostKeyChecking=yes "tim@cycling-prod:$out/matched" "$dest/"
+  python3 -IB "$repo/scripts/local_recovery_capture.py" verify "$dest/matched"
+  cd "$dest/matched"
+  printf 'Retain %s\n' "$PWD"
+  shasum -a 256 package.json execution.json PACKAGE-SHA256SUMS
+)
+```
+
+Require `L2_PACKAGE_VERIFIED` and identical independent pins. Preserve both originals. Use the Pi path ending in `/matched` and the verified package digest below. No separate code-only deployment, cron replacement or bootstrap.
+
+Use this on cycling-prod with an admitted routine and a reviewed Git revision. The release must be forward compatible with the existing data, application driver, account and routine policy. Review migrations, Reference changes and product effects first. No bootstrap, historical assessment, provider calls or automatic rollback occur during deployment.
+
+1. Save the schedule and service state. As tim, enter maintenance with `sudo ./scripts/platform_maintenance.sh enter OWNER_AUTHORISE_D7_HOLD`. Follow [matched acquisition](local-recovery-acquisition.md) for suspension, drainage and capture under this same hold. Exclude manual writers, consumers and Mac backups. Retain the previous authority, baseline, image and configuration. Keep Stage and credential custody separately. Verify the independent copy, execution receipt and package digest. Do not end maintenance after capture. A prior verified restore of this recovery process suffices for ordinary compatible changes; repeat isolated restore if recoverability is uncertain or the migration changes the recovery assumptions.
+2. Use the **Pi** package path and the independently retained SHA-256 of its `package.json`, not a digest freshly trusted from the same directory. Keep the evidence directory private. For changed product semantics, versions or global dependencies add `--reconcile-products` to the deployment command. Otherwise use the default: only affected Silver work and pending Gold tokens are processed. Both paths independently verify coverage; this can read the population without replacing it. A changed formula must have a corresponding version or invalidation change.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cd /home/tim/cycling-infrastructure
+  export COMPOSE_PROJECT_NAME="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' cycling-mariadb)"
+  [[ "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+  read -r -p 'Reviewed full Platform Git SHA: ' revision
+  read -r -p 'Absolute verified Pi capture directory: ' capture
+  read -r -p 'Independently retained package.json SHA-256: ' package
+  [[ "$revision" =~ ^[0-9a-f]{40}$ && "$package" =~ ^[0-9a-f]{64}$ ]]
+  out="$(mktemp -d "$HOME/database-release.XXXXXXXX")"
+  cp /srv/cycling/config/d7/routine/{authority,baseline}.json "$out/"
+  printf 'Evidence: %s\n' "$out"
+  read -r -p 'Type INITIAL for the pinned conversion, or STANDARD for a later deployment: ' mode
+  opts=()
+  case "$mode" in
+    INITIAL)
+      read -r -p 'Previous admitted Git revision: ' oldrev
+      read -r -p 'Previous immutable image ID: ' oldimage
+      read -r -p 'Independent previous authority digest: ' oldpin
+      opts=(--from-pinned "$oldrev" "$oldimage" "$oldpin" --reconcile-products)
+      ;;
+    STANDARD)
+      read -r -p 'Type RECONCILE or TARGETED for the reviewed product scope: ' scope
+      case "$scope" in
+        RECONCILE) opts=(--reconcile-products) ;;
+        TARGETED) ;;
+        *) exit 1 ;;
+      esac
+      ;;
+    *) exit 1 ;;
+  esac
+  ./scripts/deploy_platform.sh --database-deployment "${opts[@]}" --ref "$revision" \
+    --recovery "$capture" "$package" --evidence-file "$out/deployment.txt"
+  sha256sum /srv/cycling/config/d7/routine/{authority,baseline}.json
+)
+```
+
+Select **INITIAL** for the combined release. The original image predates `admit-only`; deployment verifies its `scripts/operations/run_strava_routine.R` hash inside that image, not in the new checkout. The candidate binds `run_daily_platform.R`. Verify the matched package before mutation.
+
+Review the exact pending migration suffix (036 only for this release) and recovery pin before authorising writes. Review the resulting ledger, cohort, baseline and candidate before entering the new authority digest. Require `DATABASE_RELEASE_ACTIVATED_HOLD_RETAINED` and matching installed pins. The baseline is installed first if changed; the protected authority is the final atomic rename. The hold protects the interval between them.
+
+3. **Separate owner decision.** On failure preserve the hold, package, deployment log and both release records. Inspect the ledger, schema, Reference and product receipts and installed hashes before any retry. DDL can commit partially. Never downgrade automatically or assume the previous image works on a new ledger. If forward repair is unsafe, recover the matched point with the corresponding Stage, configuration and credentials and verify admission against the actual target.
+
+4. Before release, check all six Google Health feeds using Platform `docs/strava_f2_incremental_work.md`, “Daily sources and coverage gaps”. Recover only reviewed uncovered intervals using the admitted runtime under the hold. Check the outbox without enabling delivery. Only after acceptance, with schedules still suspended, use the exact authority digest from the successful deployment evidence:
+
+```bash
+(
+  set -euo pipefail
+  cd /home/tim/cycling-infrastructure
+  export COMPOSE_PROJECT_NAME="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' cycling-mariadb)"
+  [[ "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+  export COMPOSE_WRAPPER=/srv/cycling/config/d7/analytics-compose-no-deps.sh
+  test -x "$COMPOSE_WRAPPER"
+  read -r -p 'Accepted installed authority SHA-256: ' pin
+  [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+  export D7_PLATFORM_IMAGE="$(jq -er .image_id /srv/cycling/config/d7/routine/authority.json)"
+  ./scripts/compose.sh -f /srv/cycling/config/d7/routine.compose.yml run \
+    --rm --no-deps --pull never -T --entrypoint Rscript cycling-platform --vanilla \
+    run_daily_platform.R "$pin" admit-only </dev/null
+  read -r -p 'Type RELEASE_AND_RUN after checking custody, admission and suspension: ' choice
+  test "$choice" = RELEASE_AND_RUN
+  sudo ./scripts/platform_maintenance.sh release-deployment "$pin" OWNER_AUTHORISE_DEPLOYMENT_RELEASE
+  ./scripts/run_daily_platform.sh
+)
+```
+
+Require `ROUTINE_RELEASE_ADMITTED`, `D7_FENCE_RELEASED_SCHEDULES_NOT_CHANGED`, the exact routine publication marker and matching durable SUCCESS, plus verified Analytics output. On a hold or failed publication keep schedules and consumers suspended. After acceptance restore only the reviewed managed schedule, approved consumers and backup workflow. Do not resume legacy daily or standalone Validation.
+
+5. Check the new receipt path printed by the wrapper, its exact invocation ID in Admin and the **new** `Cloudflare publication succeeded.` in `logs/analytics_refresh.log`. Verify the published site and Platform `docs/operational_observability.md` queries. If Analytics alone failed, retain the successful Platform receipt and investigate publication; do not replay ingestion to repair a render. Refresh encrypted credential custody after token changes. On the Mac, with no overlapping writers, run the installed backup and verify the fresh five-file set, `latest_success.json` and health before restoring the previously enabled agents:
+
+```bash
+(
+  set -euo pipefail
+  cd "$HOME/Documents/Cycling/cycling-platform"
+  runtime="$HOME/Library/Application Support/cycling-platform/backup/runtime"
+  "$runtime/scripts/run_backup_workflow.sh" backup
+  "$runtime/scripts/run_backup_workflow.sh" health
+  ./scripts/install_backup_launchd.sh status
+)
+```
+
+6. **Pi, after explicit acceptance.** Restore approved readers only. For the initial combined release the old line is already absent. Install the managed block normally, not with `--replace-pinned`. Check the reviewed suspended crontab before and the exact dry run after installation.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cd /home/tim/cycling-infrastructure
+  export COMPOSE_PROJECT_NAME="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' cycling-mariadb)"
+  read -r -p 'Original private evidence directory: ' out
+  crontab -l | cmp - "$out/crontab.suspended"
+  ./scripts/install_cron.sh --dry-run >"$out/crontab.preview"
+  test "$(head -n1 "$out/crontab.preview")" = '[install-cron] Crontab would be updated to:'
+  tail -n +2 "$out/crontab.preview" >"$out/crontab.proposed"
+  cat "$out/crontab.proposed"
+  read -r -p 'Type INSTALL_ROUTINE_CRON after reviewing the single 02:00/20:00 job: ' choice
+  test "$choice" = INSTALL_ROUTINE_CRON
+  ./scripts/install_cron.sh
+  crontab -l | cmp - "$out/crontab.proposed"
+  echo ROUTINE_CRON_CONVERSION_VERIFIED
+)
+```
+
+7. Verify subsequent unattended receipts, matching Admin outcomes, dependent Analytics, monitoring and the next scheduled Mac backup and hourly health result. Confirm full success and recovery of any failed Health feeds before housekeeping. Only then consider the separately approved Mac/Pi inventories. Recheck each exact asset, dependencies, custody and retention before disposal. Preserve the matched originals, rollback images, active configuration, historical receipts and unresolved evidence. No blanket pruning or deletion by age.
 
 Never run unqualified `docker compose config` into shared output because rendered environment values may contain secrets; use `./scripts/compose.sh config --quiet`.
 
@@ -255,42 +499,51 @@ docker inspect cycling-mariadb \
 
 The rendered/runtime command must contain `mariadbd`, the service must become healthy, and the existing-data warning may appear once at container startup. Repeated warning-only logs or `Restarting (0)` indicate that no long-running MariaDB command was launched; stop and inspect the rendered entrypoint/command contract.
 
-## Production cron
+## Production cron and initial conversion
 
-Install cron only after production recovery and validation are complete:
+The conversion below is **code-only**. For the initial combined release use [Database deployment](#database-deployment) instead.
 
-```bash
-cd /home/tim/cycling-infrastructure
-./scripts/install_cron.sh --show
-./scripts/install_cron.sh --dry-run
-./scripts/install_cron.sh
-```
+The managed block has one 02:00/20:00 Platform invocation. Analytics follows the exact verified Platform publication. Its displayed next window is conditional, not an independent refresh time. The wrapper reads the root-controlled canonical authority under the daily lock, resolves the immutable image and hashes the exact bytes. The mounted baseline is separate and unchanged. Keep the reviewed no-dependency Analytics hook and Compose project.
 
-The installer idempotently replaces only the marked `CYCLING_PLATFORM` block, removes duplicate managed blocks, and preserves unrelated entries. Its canonical block is:
-
-```cron
-# >>> CYCLING_PLATFORM_START >>>
-0 2,20 * * * /home/tim/cycling-infrastructure/scripts/run_daily_platform.sh
-30 2,20 * * * /home/tim/cycling-infrastructure/scripts/run_analytics_refresh.sh
-30 3 * * * /home/tim/cycling-infrastructure/scripts/run_platform_validation.sh
-# <<< CYCLING_PLATFORM_END <<<
-```
-
-The analytics offsets are fixed times, not dependencies on completion of the
-preceding platform runs. Cron is authoritative. The analytics wrapper derives
-the managed line from `scripts/analytics_schedule.sh`; when that exact line is
-installed it supplies the next 02:30/20:30 display time to the container. A
-manual refresh before schedule installation truthfully reports `not scheduled`.
-Bootstrap and deployment never install or change this block.
-
-Inspect scheduling and logs with:
+For the one-time code-only conversion, work between scheduled runs. First verify the existing pinned line, current image and Git revision, independent authority digest, project, approved hook and previous release custody. Use the new Infrastructure checkout and the reviewed Platform revision. Coordinate the checkout switch and conversion in one attended window; the new wrapper refuses the old argument form. Do not run under a maintenance hold. This assumes the previous line is the exact unmanaged pinned entry from the cutover. If the line differs, stop and review it; do not add a duplicate.
 
 ```bash
-crontab -l
-tail -n 200 /home/tim/cycling-infrastructure/logs/platform_daily.log
-tail -n 200 /home/tim/cycling-infrastructure/logs/analytics_refresh.log
-tail -n 200 /home/tim/cycling-infrastructure/logs/platform_validation.log
+(
+  set -euo pipefail
+  umask 077
+  cd /home/tim/cycling-infrastructure
+  test "$(hostname -s)" = cycling-prod
+  test "$(id -un)" = tim
+  export COMPOSE_PROJECT_NAME="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' cycling-mariadb)"
+  [[ "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+  read -r -p 'Previously admitted Git revision: ' rev </dev/tty
+  read -r -p 'Previously admitted sha256: image ID: ' image </dev/tty
+  read -r -p 'Independently retained previous authority SHA-256: ' pin </dev/tty
+  [[ "$rev" =~ ^[a-f0-9]{40}$ && "$image" =~ ^sha256:[a-f0-9]{64}$ && "$pin" =~ ^[a-f0-9]{64}$ ]]
+  out="$(mktemp -d "$HOME/routine-conversion.XXXXXXXX")"
+  crontab -l >"$out/crontab.before"
+  cp /srv/cycling/config/d7/routine/{authority,baseline}.json "$out/"
+  printf '%s  %s\n' "$pin" "$out/authority.json" | sha256sum -c -
+  old="0 2,20 * * * COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_WRAPPER=/srv/cycling/config/d7/analytics-compose-no-deps.sh $PWD/scripts/run_d7_routine.sh $pin $image >> /srv/cycling/logs/platform/d7-scheduled.log 2>&1"
+  test "$(grep -Fxc "$old" "$out/crontab.before")" = 1
+  ./scripts/install_cron.sh --show
+  printf 'Retain conversion evidence: %s\n' "$out"
+  ./scripts/deploy_platform.sh --from-pinned "$rev" "$image" "$pin" --evidence-file "$out/deployment.txt"
+  cmp "$out/baseline.json" /srv/cycling/config/d7/routine/baseline.json
+  read -r -p 'Type INSTALL_ROUTINE_CRON after verifying activation: ' choice </dev/tty
+  test "$choice" = INSTALL_ROUTINE_CRON
+  ./scripts/install_cron.sh --replace-pinned "$pin" "$image"
+  crontab -l >"$out/crontab.after"
+  ./scripts/install_cron.sh --show | grep -F 'run_daily_platform.sh' | grep -Fxf - "$out/crontab.after"
+  test "$(grep -c 'run_daily_platform.sh' "$out/crontab.after")" = 1
+  sha256sum /srv/cycling/config/d7/routine/{authority,baseline}.json
+  echo ROUTINE_CRON_CONVERSION_VERIFIED
+)
 ```
+
+If activation succeeded but cron replacement failed, **do not rebuild or activate again**. Preserve the evidence, inspect the installed authority and exact previous line, and resolve only the schedule. For later installations use `COMPOSE_PROJECT_NAME=REVIEWED_PROJECT ./scripts/install_cron.sh --show` and then the same command without `--show`. The installer preserves unrelated jobs and refuses unmanaged conflicts. Never use the old schedule to restore non-Strava ingestion or standalone Validation.
+
+Review `/srv/cycling/logs/platform/d7-scheduled.log`, the individual routine receipt it names, and `logs/analytics_refresh.log`. Do not infer publication from a previous successful run.
 
 ## Backups
 
@@ -380,7 +633,7 @@ alone does not affect the account until reconciliation runs.
 
 Mac-hosted tools use `cycling-prod.local` as the MariaDB host. The Compose-managed
 `cycling-analytics` job runs on `cycling-prod` and connects through Docker
-service discovery at `mariadb:3306`; its production execution is not yet scheduled.
+service discovery at `mariadb:3306`; the routine wrapper invokes it after verified publication.
 
 ## Recovery evidence
 

@@ -26,13 +26,18 @@ PUBLISHER="${ANALYTICS_PUBLISHER:-$SCRIPT_DIR/publish_analytics.sh}"
 DEPLOY_LOCK_DIR="${DEPLOY_LOCK_DIR:-/tmp/cycling-analytics-deployment.lock}"
 RENDER_LOCK_DIR="${RENDER_LOCK_DIR:-/tmp/cycling-analytics-render.lock}"
 RESTORE_LOCK_DIR="${RESTORE_LOCK_DIR:-/tmp/cycling-platform-database-restore.lock}"
-ANALYTICS_SCRIPT="${ANALYTICS_SCRIPT:-/home/tim/cycling-infrastructure/scripts/run_analytics_refresh.sh}"
+DAILY_LOCK_DIR="${DAILY_LOCK_DIR:-/tmp/cycling-platform-daily.lock}"
+PLATFORM_DEPLOY_LOCK_DIR="${PLATFORM_DEPLOY_LOCK_DIR:-/tmp/cycling-platform-deployment.lock}"
+VALIDATION_LOCK_DIR="${VALIDATION_LOCK_DIR:-/tmp/cycling-platform-validation.lock}"
+DOCKER_BIN="${DOCKER_BIN:-docker}"
+ANALYTICS_SCRIPT="${ANALYTICS_SCRIPT:-/home/tim/cycling-infrastructure/scripts/run_daily_platform.sh}"
 CRONTAB_BIN="${CRONTAB_BIN:-crontab}"
 RUNTIME_TMP_PARENT="${RUNTIME_TMP_PARENT:-/tmp}"
 COMPOSE_ENV_FILE="${COMPOSE_ENV_FILE:-$COMPOSE_DIR/.env}"
 CONTEXT_CONTAINER_DIR="/run/cycling-analytics-notification"
 CONTEXT_CONTAINER_FILE="$CONTEXT_CONTAINER_DIR/context.txt"
 LOCK_ACQUIRED=false
+DAILY_LOCK_ACQUIRED=false
 CONTEXT_DIR=""
 RENDER_DIR=""
 
@@ -104,6 +109,9 @@ cleanup() {
   if [[ "$LOCK_ACQUIRED" == true ]]; then
     rmdir "$RENDER_LOCK_DIR" 2>/dev/null || true
   fi
+  if [[ "$DAILY_LOCK_ACQUIRED" == true ]]; then
+    rmdir "$DAILY_LOCK_DIR" 2>/dev/null || true
+  fi
   return "$status"
 }
 trap cleanup EXIT
@@ -112,6 +120,21 @@ trap 'exit 143' TERM
 
 mkdir -p "$LOG_DIR"
 touch "$LOG_FILE"
+
+# The scheduled caller has already verified the exact new invocation. Its
+# inherited directory descriptor must identify the live daily lock. Manual
+# refreshes take that same lock before inspecting the latest publication.
+if [[ $# == 1 && $1 == --from-daily ]]; then
+  [[ -d "$DAILY_LOCK_DIR" && /dev/fd/9 -ef "$DAILY_LOCK_DIR" ]] || exit 75
+elif [[ $# == 0 ]]; then
+  mkdir "$DAILY_LOCK_DIR" 2>/dev/null || { log "Platform writer or refresh active."; exit 75; }
+  DAILY_LOCK_ACQUIRED=true
+else
+  exit 64
+fi
+for path in /srv/cycling/maintenance/{hold,active.json} "$PLATFORM_DEPLOY_LOCK_DIR" "$VALIDATION_LOCK_DIR"; do
+  [[ ! -e "$path" && ! -L "$path" ]] || { log "Analytics excluded: $path"; exit 75; }
+done
 
 if [[ -d "$DEPLOY_LOCK_DIR" ]]; then
   log "Analytics refresh blocked while analytics deployment is active."
@@ -128,6 +151,26 @@ if ! mkdir "$RENDER_LOCK_DIR" 2>/dev/null; then
 fi
 LOCK_ACQUIRED=true
 
+if [[ "$DAILY_LOCK_ACQUIRED" == true ]]; then
+  ready="$("$DOCKER_BIN" exec -i cycling-mariadb sh -ec '
+    export MYSQL_PWD="${MARIADB_PASSWORD:?}"
+    exec mariadb --no-defaults --protocol=socket --user="${MARIADB_USER:?}" --batch --skip-column-names
+  ' <<'SQL'
+START TRANSACTION READ ONLY;
+SELECT COUNT(*) FROM cycling_platform_admin.v_routine_health_latest
+WHERE completed_at_utc IS NOT NULL AND completed_at_utc=last_publication_at_utc
+AND (run_status='SUCCESS' OR (run_status='FAILED' AND failure_class='google_health_failed_cycling_ready'))
+AND NOT EXISTS (SELECT 1 FROM cycling_platform_admin.pipeline_run
+  WHERE pipeline_name='strava_revision_routine' AND run_status='RUNNING')
+AND NOT EXISTS (SELECT 1 FROM cycling_platform_admin.v_operational_debt_latest
+  WHERE debt_key IN ('pending_children','held_streams','pending_silver','achievement_evaluation') AND item_count>0)
+AND NOT EXISTS (SELECT 1 FROM cycling_platform_silver.activity_reconciliation_state WHERE downstream_token IS NOT NULL);
+ROLLBACK;
+SQL
+  )" || { log "Cannot establish cycling publication readiness."; exit 75; }
+  [[ "$ready" == 1 ]] || { log "No current verified cycling publication."; exit 75; }
+fi
+
 [[ -x "$COMPOSE_WRAPPER" ]] || { log "Compose wrapper is missing or not executable: $COMPOSE_WRAPPER"; exit 1; }
 [[ -d "$RUNTIME_TMP_PARENT" && -w "$RUNTIME_TMP_PARENT" ]] || { log "Runtime temporary parent is unavailable: $RUNTIME_TMP_PARENT"; exit 1; }
 if ! execution_host="$(${HOSTNAME_BIN:-hostname} -s 2>/dev/null)" || [[ -z "$execution_host" ]]; then
@@ -141,8 +184,8 @@ success_file="$CONTEXT_DIR/success.txt"
 failure_file="$CONTEXT_DIR/failure.txt"
 
 next_refresh_text="not scheduled"
-canonical_cron_line="$(analytics_cron_line "$ANALYTICS_SCRIPT")"
-if command -v "$CRONTAB_BIN" >/dev/null 2>&1 &&
+if canonical_cron_line="$(analytics_cron_line "$ANALYTICS_SCRIPT")" &&
+  command -v "$CRONTAB_BIN" >/dev/null 2>&1 &&
   "$CRONTAB_BIN" -l 2>/dev/null | grep -Fqx "$canonical_cron_line"; then
   current_hhmm="$("${DATE_BIN:-date}" +%H%M)"
   next_refresh_text="$(analytics_next_refresh_text "$current_hhmm")" || {
@@ -161,7 +204,7 @@ mkdir -m 0755 "$RENDER_DIR/site"
 printf '===== %s START =====\n' "$(timestamp)" >>"$LOG_FILE"
 status=0
 failure_stage="render"
-if "$COMPOSE_WRAPPER" run --rm \
+if "$COMPOSE_WRAPPER" run --rm --no-deps \
   --volume "$CONTEXT_DIR:$CONTEXT_CONTAINER_DIR:rw" \
   --volume "$RENDER_DIR/site:/app/output:rw" \
   --env "DASHBOARD_NOTIFICATION_CONTEXT_FILE=$CONTEXT_CONTAINER_FILE" \

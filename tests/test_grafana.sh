@@ -53,7 +53,7 @@ jq -e '
 ' "$dashboard" >/dev/null
 
 jq -e '
-  ([.panels[] | select(.type == "stat") | .title] | sort) == (["Overall platform health", "Daily pipeline health", "Backup health"] | sort) and
+  ([.panels[] | select(.type == "stat") | .title] | sort) == (["Overall platform health", "Routine health", "Backup health"] | sort) and
   ([.panels[] | select(.type == "stat") | .targets[0].rawSql] | map(test("SELECT health_status")) | all) and
   ([.panels[] | select(.type == "stat") | .fieldConfig.defaults.mappings[0].options | has("HEALTHY") and has("WARNING") and has("CRITICAL") and has("UNKNOWN")] | all) and
   ([.panels[] | select(.type == "stat") | .options.reduceOptions.fields] | all(test("health"; "i")))
@@ -63,11 +63,12 @@ jq -e '
   ([.panels[] | select(.targets != null) | .targets[].rawSql] | join("\n")) as $sql |
   ($sql | contains("v_platform_health_latest")) and
   ($sql | contains("v_operational_debt_latest")) and
-  ($sql | contains("debt_key = '\''latest_daily_pipeline'\''")) and
+  ($sql | contains("debt_key = '\''latest_routine'\''")) and
   ($sql | contains("v_backup_health_latest")) and
   ($sql | contains("health_status <> '\''HEALTHY'\''")) and
   ($sql | contains("v_pipeline_run_history")) and
-  ($sql | contains("v_pipeline_phase_history")) and
+  ($sql | contains("strava_revision_routine")) and
+  ($sql | contains("daily-platform") | not) and
   ($sql | contains("v_validation_history")) and
   ($sql | contains("v_backup_history")) and
   ($sql | contains("v_google_health_daily_ingestion_failure_history")) and
@@ -80,8 +81,8 @@ jq -e '
 ' "$dashboard" >/dev/null
 
 jq -e '
-  ([.panels[] | select(.title == "Daily pipeline runs" or .title == "Validation history" or .title == "Backup attempts and recovery points" or .title == "Google Health ingestion incidents and recoveries") | .targets[0].rawSql] | all(contains("$__timeFilter") and test("LIMIT 50$"))) and
-  ([.panels[] | select(.title == "Pipeline phases") | .targets[0].rawSql] | first | contains("CAST(${pipeline_run_id:sqlstring} AS UNSIGNED)") and contains("$__timeFilter") and test("LIMIT 50$")) and
+  ([.panels[] | select(.title == "Routine runs" or .title == "Validation history" or .title == "Backup attempts and recovery points" or .title == "Google Health ingestion incidents and recoveries") | .targets[0].rawSql] | all(contains("$__timeFilter") and test("LIMIT 50$"))) and
+  ([.panels[] | select(.title == "Routine evidence") | .targets[0].rawSql] | first | contains("CAST(${pipeline_run_id:sqlstring} AS UNSIGNED)") and contains("$__timeFilter") and test("LIMIT 50$")) and
   (.templating.list | length) == 1 and
   .templating.list[0].name == "pipeline_run_id" and
   .templating.list[0].multi == false and

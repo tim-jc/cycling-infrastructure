@@ -5,7 +5,7 @@ This repository is the source of truth for rebuilding and operating `cycling-pro
 Production runs MariaDB 11 and an authenticated LAN-only Grafana instance as
 long-running Docker Compose services, with `cycling-platform` and
 `cycling-analytics` as ephemeral Compose jobs. Cron runs the platform at 02:00
-and 20:00, analytics at 02:30 and 20:30, and deep platform validation at 03:30.
+and 20:00. Analytics follows only a verified publication; deep validation is manual.
 
 An authenticated, LAN-only Grafana service provides the minimal operational
 observability slice documented in [docs/grafana-operations.md](docs/grafana-operations.md).
@@ -48,7 +48,7 @@ The bootstrap orchestrator runs deterministic numbered stages under `bootstrap/`
 
 Bootstrap installs and verifies current host prerequisites but intentionally leaves production cron disabled. Install cron explicitly with `./scripts/install_cron.sh` only after secrets, data, and application validation are complete.
 
-Normal platform deployment uses `./scripts/deploy_platform.sh`. Success requires image build, quiet Compose validation, platform bootstrap/migrations, aggregate platform-owned Reference publication, and publication validation. Deployment does not ingest data or change schedules.
+Use [the operations guide](docs/operations-guide.md) for `./scripts/deploy_platform.sh`. Code-only deployment admits and activates the image without replacing a compatible baseline. Database changes require maintenance and matched recovery before migration, Reference publication, reconciliation and baseline verification. Neither path ingests data or changes schedules.
 
 ## Production paths
 

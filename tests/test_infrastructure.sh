@@ -247,7 +247,7 @@ if grep -R -Eq 'install_cron\.sh' "$ROOT/scripts/bootstrap.sh" "$ROOT/bootstrap"
 fi
 grep -q 'recovery-rehearsal-template.md' "$ROOT/docs/bootstrap-runbook.md"
 grep -q 'Rscript bootstrap_platform.R' "$ROOT/docs/bootstrap-runbook.md"
-grep -q 'Rscript run_platform_validation.R --publication' "$ROOT/docs/bootstrap-runbook.md"
+grep -q 'run_daily_platform.sh' "$ROOT/docs/bootstrap-runbook.md"
 # Literal deployment source contracts.
 # shellcheck disable=SC2016
 grep -q '"$COMPOSE_WRAPPER" run --rm cycling-platform Rscript bootstrap_platform.R' \
@@ -272,23 +272,43 @@ cp "$1" "$cron_state"
 printf 'installed\n' >>"$cron_installs"
 MOCK
 chmod 0700 "$TMP/cron-bin/crontab"
+export COMPOSE_PROJECT_NAME=fixture
+mkdir -p "$TMP/config/d7/routine"
+printf '{"image_id":"sha256:%s"}\n' "$(printf 'a%.0s' {1..64})" >"$TMP/config/d7/routine/authority.json"
+touch "$TMP/config/d7/analytics-compose-no-deps.sh"
+chmod 700 "$TMP/config/d7/analytics-compose-no-deps.sh"
+sed "s|/srv/cycling/config/d7|$TMP/config/d7|g; s|^SCRIPT_DIR=.*|SCRIPT_DIR=$ROOT/scripts|; s|^  repository_root=.*|  repository_root=$ROOT|" \
+  "$ROOT/scripts/install_cron.sh" >"$TMP/installer.sh"
+chmod 700 "$TMP/installer.sh"
+cron_install() {
+  CRON_EXPECTED_USER="$(id -un)" CRON_PRODUCTION_ROOT="$ROOT" \
+    CRONTAB_BIN="$TMP/cron-bin/crontab" "$TMP/installer.sh" "$@"
+}
 printf '%s\n' '15 1 * * * /usr/local/bin/unrelated' >"$cron_state"
-CRON_EXPECTED_USER="$(id -un)" CRON_PRODUCTION_ROOT="$ROOT" \
-  CRONTAB_BIN="$TMP/cron-bin/crontab" "$ROOT/scripts/install_cron.sh" >/dev/null
+cron_install >/dev/null
 grep -Fxq '15 1 * * * /usr/local/bin/unrelated' "$cron_state"
-grep -Fxq "0 2,20 * * * $ROOT/scripts/run_daily_platform.sh" "$cron_state"
-grep -Fxq "30 2,20 * * * $ROOT/scripts/run_analytics_refresh.sh" "$cron_state"
-grep -Fxq "30 3 * * * $ROOT/scripts/run_platform_validation.sh" "$cron_state"
+grep -Fxq "0 2,20 * * * COMPOSE_PROJECT_NAME=fixture COMPOSE_WRAPPER=/srv/cycling/config/d7/analytics-compose-no-deps.sh /bin/bash $ROOT/scripts/run_daily_platform.sh >> /srv/cycling/logs/platform/d7-scheduled.log 2>&1" "$cron_state"
+! grep -Eq 'run_d7_routine|run_analytics_refresh|run_platform_validation' "$cron_state"
 [[ "$(grep -Fxc '# >>> CYCLING_PLATFORM_START >>>' "$cron_state")" == 1 ]]
-CRON_EXPECTED_USER="$(id -un)" CRON_PRODUCTION_ROOT="$ROOT" \
-  CRONTAB_BIN="$TMP/cron-bin/crontab" "$ROOT/scripts/install_cron.sh" >/dev/null
+cron_install >/dev/null
 [[ "$(wc -l <"$cron_installs" | tr -d ' ')" == 1 ]]
+printf '%s\n' "0 2,20 * * * $ROOT/scripts/run_daily_platform.sh" >>"$cron_state"
+cp "$cron_state" "$TMP/duplicate-before"
+if cron_install >/dev/null 2>&1; then exit 1; fi
+cmp "$TMP/duplicate-before" "$cron_state"
+old_sha="$(printf 'b%.0s' {1..64})"
+old_image="sha256:$(printf 'c%.0s' {1..64})"
+printf '0 2,20 * * * COMPOSE_PROJECT_NAME=fixture COMPOSE_WRAPPER=%s/analytics-compose-no-deps.sh %s/scripts/run_d7_routine.sh %s %s >> /srv/cycling/logs/platform/d7-scheduled.log 2>&1\n' \
+  "$TMP/config/d7" "$ROOT" "$old_sha" "$old_image" >"$cron_state"
+cron_install --replace-pinned "$old_sha" "$old_image"
+test "$(grep -c run_daily_platform.sh "$cron_state")" = 1
+! grep -Fq run_d7_routine.sh "$cron_state"
+! grep -Fq "$old_sha" "$cron_state"
 
 # Malformed managed blocks fail closed without replacing the crontab.
 printf '%s\n' '# >>> CYCLING_PLATFORM_START >>>' '0 0 * * * broken' >"$cron_state"
 cp "$cron_state" "$TMP/malformed-before"
-if CRON_EXPECTED_USER="$(id -un)" CRON_PRODUCTION_ROOT="$ROOT" \
-  CRONTAB_BIN="$TMP/cron-bin/crontab" "$ROOT/scripts/install_cron.sh" >/dev/null 2>&1; then
+if cron_install >/dev/null 2>&1; then
   echo 'malformed managed cron block was accepted' >&2
   exit 1
 fi

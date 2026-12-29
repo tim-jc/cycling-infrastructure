@@ -1,14 +1,6 @@
-# Local recovery acquisition — L2 owner procedure
+# Matched recovery acquisition
 
-Updated 11 December 2026. L2 and L3.1 are owner-accepted within their synthetic
-scopes. [L4 is owner-accepted](local-recovery-acceptance.md) for the completed
-actual-estate rehearsal, transfer, isolated restore and pre-bootstrap verification.
-This reusable procedure is not authority to repeat acquisition or execute transition.
-M2–M4 remain suspended, not abandoned. D.7 requires a fresh rollback acquisition
-under its own continuous maintenance boundary; the L4 point is not a substitute.
-This occasional owner-supervised maintenance profile does not implement the enduring
-BE.1 automated admission architecture. tmux survives a terminal disconnect; it does
-not prove holder ownership, drainage, or crash safety.
+Use this occasional, owner-supervised procedure for a fresh rollback point. It does not replace scheduled backup or authorise a capture. See [decisions and limits](local-recovery-acceptance.md). A terminal multiplexer survives disconnection; it does not prove drainage, holder continuity or crash safety.
 
 ## Before any production execution
 
@@ -22,9 +14,7 @@ in a catalogue/ledger section. Native definitions are in the dumps; this slice
 refuses events rather than silently omitting them. A different server/client,
 required event, schema or query plan needs review, not an override.
 
-Local staging is accepted in principle: owner supplied 86 GiB available on a
-117 GiB root filesystem, Platform image usage 1.92 GB and MariaDB 496 MB. These
-are not dump-size estimates. Recheck free space and inode headroom immediately
+Recheck free space and inode headroom immediately
 before use; estimate both database artifacts and uncompressed image exports,
 retain a reserve (default 1 GiB, choose a larger owner-approved value), and allow
 for verification and OS logs. The stream checks free space every half-second;
@@ -37,7 +27,7 @@ For each future acquisition, establish the approved private Pi staging filesyste
 owner, permissions/ACLs, encryption-at-rest posture and exposure through backups,
 sharing/sync. Mode 0700/0600 alone is not encryption. Record the owner's accepted
 Pi custody decision before private data is written; no new encryption system is
-prescribed. On the Mac apply OR.1 encrypted-volume and no-unintended-sync checks
+prescribed. On the Mac apply encrypted-volume and no-unintended-sync checks
 under the approved audits location. Never put artifacts in Git or rotating backups.
 Credentials, OAuth state, unrestricted environment/Compose inspection, approval
 keys and secret-derived hashes are excluded from acquisition records.
@@ -45,8 +35,9 @@ keys and secret-derived hashes are excluded from acquisition records.
 ## Enter maintenance and positively drain
 
 1. Save the exact existing Pi crontab and Mac backup launchd loaded/enabled state
-   privately. Suspend the managed daily, analytics/publication and validation jobs
-   and the installed Mac backup job using their supported owner interfaces. Also
+   privately. Establish persistent maintenance exclusion and suspend the routine, Analytics,
+   affected consumers, any legacy jobs and both Mac backup agents using their
+   supported owner interfaces. Also
    inspect other applicable crontabs/timers and currently started jobs. Do not infer
    actual installed state from repository scheduling examples.
 2. Explicitly prohibit concurrent manual deployment/build/config replacement,
@@ -67,7 +58,7 @@ keys and secret-derived hashes are excluded from acquisition records.
    or a mutable tag alone. Preserve those immutable image IDs through export.
 
 Owner command examples below are for a separately authorised maintenance window,
-not this L2 commission. On the Pi, save `crontab -l` privately, use `crontab -e`
+not authority to start maintenance. On the Pi, save `crontab -l` privately, use `crontab -e`
 to suspend the reviewed Cycling entries, then save/review the resulting crontab.
 Do not use `crontab -r` or reinstall schedules as an exclusion mechanism.
 
@@ -84,9 +75,9 @@ launchctl bootout "gui/$(id -u)/com.tim-jc.cycling-platform-backup-health"
 ```
 
 Do not treat every command error as successful absence. Bootout can interrupt an
-active job; inspect and positively resolve its processes/DB sessions before
-capture. Do not run the installer's uninstall command or remove credentials.
-On authorised maintenance exit restore the saved crontab and only the prior
+active job; drain it before unloading and positively resolve its processes and
+DB sessions before capture. Do not run the installer's uninstall command or remove credentials.
+On separately authorised maintenance exit restore only approved schedules and the prior
 launchd enabled/loaded states. For a previously enabled and loaded label this
 means `launchctl enable gui/UID/LABEL`, then `launchctl bootstrap gui/UID
 "$HOME/Library/LaunchAgents/LABEL.plist"`. Do not enable a previously disabled job.
@@ -160,8 +151,7 @@ The source is pinned to the supplied container ID and database process epoch.
 
 The application root is fixed at `/opt/cycling-platform`, matching the deployed
 Platform layout. No discovery, `/app` fallback or WorkingDir override is used;
-missing or different material refuses. L3.1's targeted qualification and remaining
-owner decisions are recorded in [the readiness report](local-recovery-readiness.md).
+missing or different material refuses.
 
 The command compares tracked R/application entry-point code, renv.lock and database
 inventory (where tracked) inside an inert image container against the exact Git
@@ -232,7 +222,7 @@ Image records distinguish selected/index identity, configuration identity and
 verified layer diff IDs. Native exports are load-tested synthetically. Do not
 infer accepted image material from a local image ID or mutable tag alone.
 
-External-record-only acquisition was accepted under M0 and reaffirmed by L2:
+The matched acquisition uses an external record only:
 no fictitious RUNNING Admin attempt, ordinary-success publication, freshness advance
 or routine retention. The captured Admin bytes remain untouched. Maintenance
 entry, source attestation, sealing and maintenance exit are different facts.
@@ -240,10 +230,10 @@ entry, source attestation, sealing and maintenance exit are different facts.
 For a rehearsal acquisition only, after complete verification and positive resolution
 of all work, the owner explicitly restores the saved schedules/service states and
 records maintenance exit as a separate linked receipt. Do not rewrite sealed files.
-For eventual production transition, maintenance remains in force through transition
+For a production change, maintenance remains in force through transition
 acceptance; acquisition success does NOT authorise reopening.
 
-From the Mac, create a new OR.1-approved private destination and use standard SCP
+From the Mac, create a new approved private destination and use standard SCP
 with the independently verified host key and explicit host/path. Example template:
 
 ```sh
@@ -256,12 +246,11 @@ Use the reviewed Infrastructure checkout containing this verifier and its siblin
 modules/SQL. Independently verify execution.json against the trusted source copy
 and the complete inventory hash through the verified SSH channel; retain both
 verification results. Checksums detect corruption, not a malicious replacement of
-all artifacts and receipts. SCP is standard transport; only a local transfer-copy
-corruption refusal is qualified here, not an actual Pi-to-Mac network transfer.
+all artifacts and receipts. The December rehearsal used a strict-host-key-checked transfer.
 Preserve the Pi originals and owner-controlled immutable Mac originals; operate
 on a working copy. No automated pruning/deletion is provided.
 
-Provision fresh DB.2 using existing tooling, then use the unchanged DB.4A command:
+Provision a fresh [DB.2 target](db-assurance.md) and verify its identity, network, empty schemas, image and packet capacity. Use the [DB.4A restore](db4a-restore.md) on the working copy:
 
 ```sh
 bash scripts/restore_platform_database.sh --confirm-empty-target \
@@ -277,5 +266,10 @@ Explain/approve any permitted target-runtime setting differences rather than
 altering evidence. Load image archives natively and check identities/rootfs against
 acquisition.json; do not start the default daily image entrypoint. Isolated restore
 must have no production/provider credentials, routing, timers or consumers. OAuth
-recovery remains separate. D.6.3 execution and broader transition/rollback acceptance
-are not authorised by this acquisition procedure.
+recovery remains separate. A partial import requires a fresh target, not replay.
+
+### Stage and credential custody
+
+The five native dumps omit Stage. If recovery depends on Stage, preserve it separately under the same uninterrupted writer exclusion. Retain a verified Stage export or the exact archive and checkpoint pairing required by Platform. Check listing identities, original bytes, receipts and the settled watermark against the restored state. Do not claim a complete recovery from five dumps alone when Stage is required.
+
+Use the separate [runtime credential](runtime-credential-recovery.md) and [static configuration](static-config-recovery.md) procedures. Keep encrypted copies and the recovery identity separately protected, verify recoverability and keep secrets out of the package and isolated database. Infrastructure verifies the restored estate; Platform must separately accept the application, ledger, evidence lineage, controls and readiness. Neither restoration nor a successful capture reopens maintenance.

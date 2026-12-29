@@ -38,8 +38,9 @@ Maintain this record during the exercise. Do not reconstruct it only at the end 
 - Migration checksum verification result:
 - Publication validation exit status/log:
 - Deployment-ready evidence result:
-- Provider catch-up result:
-- Full daily run start/end/exit status/log:
+- Scope: isolated restore / live service:
+- Isolated verification evidence (no provider or publication):
+- Live only: admitted image, authority digest, routine receipt and matching durable SUCCESS:
 - Notification result and reported host:
 - Backup-health status, restored-backup age and scheduling state:
 
@@ -55,13 +56,13 @@ Maintain this record during the exercise. Do not reconstruct it only at the end 
 - [ ] No undocumented corrective intervention occurred.
 - [ ] Database, static configuration and runtime credentials restored and verified.
 - [ ] Intended repository commits and image identities recorded.
-- [ ] Bootstrap/migrations, publication validation and full daily run succeeded.
-- [ ] Notifications reported the target physical host.
+- [ ] Isolated: matched verification passed, schedules disabled, live service not tested.
+- [ ] Live only: candidate admission, verified routine publication and dependent Analytics passed.
 - [ ] Backup-health status was reviewed, not suppressed.
-- [ ] Scheduling was enabled only after all manual acceptance stages.
+- [ ] Schedules stayed disabled on an isolated target; live scheduling followed acceptance.
 - [ ] Every finding has an owner and disposition.
 - [ ] Final operational checks passed: MariaDB healthy, no application containers or managed locks, protected metadata correct, hostname correct.
-- [ ] DR acceptance record reports `dr_acceptance=passed`.
+- [ ] Acceptance record reports the correct scope and result.
 
 Result: PASS / FAIL
 

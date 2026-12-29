@@ -99,10 +99,11 @@ HOSTNAME_BIN="$TMP/bin/hostname" COMPOSE_WRAPPER="$TMP/bin/compose" DOCKER_BIN="
 [[ -d "$TMP/mariadb" && ! -d "$TMP/lock" ]]; find "$TMP" -maxdepth 1 -type d -name 'mariadb.partial-*' | grep -q .
 if HOSTNAME_BIN="$TMP/bin/hostname" "$ROOT/scripts/reset_recovery_database_target.sh" --expected-hostname cycling-prod --confirm-quarantine-reset >"$TMP/out" 2>"$TMP/err"; then echo 'production reset accepted' >&2; exit 1; fi
 
-grep -q 'run_silver.R repair' "$ROOT/docs/bootstrap-runbook.md" || { echo 'catch-up repair command undocumented' >&2; exit 1; }
+grep -q 'run_daily_platform.sh' "$ROOT/docs/bootstrap-runbook.md" || { echo 'controlled live invocation undocumented' >&2; exit 1; }
 grep -q 'production scheduling remains disabled' "$ROOT/docs/bootstrap-runbook.md" || { echo 'isolated schedule rule undocumented' >&2; exit 1; }
-for field in database_restore_result static_config_verification runtime_credential_verification deployment_ready bootstrap_migration_result restored_state_publication_validation provider_catch_up_result final_daily_result operational_checks_result dr_acceptance; do
+for field in database_restore_result static_config_verification runtime_credential_verification deployment_ready bootstrap_migration_result isolated_restore live_service operational_checks_result; do
   grep -q "${field}=passed" "$ROOT/scripts/record_recovery_acceptance.sh"
 done
+if "$ROOT/scripts/record_recovery_acceptance.sh" --output "$TMP/invalid" --backup-set 2026-08-11_050001 --restore-completed-at 2026-08-13T22:32:41Z --static-config passed --runtime-credentials passed --deployment-ready passed --bootstrap-migration passed --operational-checks passed --isolated --analytics passed >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 if "$ROOT/scripts/record_recovery_acceptance.sh" --output /tmp/acceptance --backup-set 2026-08-11_050001 --restore-completed-at 2026-08-13T22:32:41+01:00 --static-config passed --runtime-credentials passed --bootstrap-migration passed --catch-up passed --publication-validation passed --daily-result passed --daily-duration-seconds 2029 >"$TMP/out" 2>"$TMP/err"; then echo 'acceptance omitted new required gates' >&2; exit 1; fi
 printf '%s\n' 'recovery workflow tests: passed'

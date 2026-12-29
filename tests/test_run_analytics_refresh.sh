@@ -10,10 +10,20 @@ CALLS="$TMP/calls"
 CRONTAB_STATE="$TMP/crontab"
 export CALLS CRONTAB_STATE MOCK_NOTIFICATION_BODY="$TMP/notification-body" MOCK_NOTIFICATION_ARGS="$TMP/notification-args"
 
+cat >"$TMP/bin/docker" <<'MOCK'
+#!/bin/bash
+set -eu
+[[ "$1 $2 $3" == 'exec -i cycling-mariadb' && -d "$DAILY_LOCK_DIR" ]]
+sql=$(cat)
+[[ "$sql" == *'START TRANSACTION READ ONLY'* && "$sql" == *'completed_at_utc=last_publication_at_utc'* ]]
+[[ "$sql" == *'google_health_failed_cycling_ready'* && "$sql" == *'downstream_token IS NOT NULL'* ]]
+printf '%s\n' "${MOCK_READY:-1}"
+MOCK
 cat >"$TMP/bin/compose" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'compose %s\n' "$*" >>"$CALLS"
+[[ -d "$DAILY_LOCK_DIR" && "$*" == 'run --rm --no-deps '* ]]
 context_dir=""
 context_target=""; next_refresh=""
 while (($#)); do
@@ -101,6 +111,10 @@ invoke_wrapper() {
   DEPLOY_LOCK_DIR="$TMP/analytics-deploy.lock" \
   RENDER_LOCK_DIR="$TMP/analytics-render.lock" \
   RESTORE_LOCK_DIR="$TMP/restore.lock" \
+  DAILY_LOCK_DIR="$TMP/platform-daily.lock" \
+  VALIDATION_LOCK_DIR="$TMP/platform-validation.lock" \
+  PLATFORM_DEPLOY_LOCK_DIR="$TMP/platform-deployment.lock" \
+  DOCKER_BIN="$TMP/bin/docker" \
   RUNTIME_TMP_PARENT="$TMP/runtime" \
   CURL_BIN="$TMP/bin/curl" \
   HOSTNAME_BIN="$TMP/bin/hostname" \
@@ -108,8 +122,9 @@ invoke_wrapper() {
   CRONTAB_BIN="$TMP/bin/crontab" \
   ANALYTICS_OUTPUT_DIR="$TMP/output" \
   ANALYTICS_PUBLISHER="$TMP/bin/publisher" \
-  ANALYTICS_SCRIPT="/home/tim/cycling-infrastructure/scripts/run_analytics_refresh.sh" \
-  "$ROOT/scripts/run_analytics_refresh.sh"
+  COMPOSE_PROJECT_NAME=fixture \
+  ANALYTICS_SCRIPT="/home/tim/cycling-infrastructure/scripts/run_daily_platform.sh" \
+  "$ROOT/scripts/run_analytics_refresh.sh" "$@"
 }
 
 reset_case() {
@@ -119,7 +134,7 @@ reset_case() {
 }
 
 assert_runtime_clean() {
-  [[ ! -d "$TMP/analytics-render.lock" ]]
+  [[ ! -d "$TMP/analytics-render.lock" && ! -d "$TMP/platform-daily.lock" ]]
   [[ -z "$(find "$TMP/runtime" -mindepth 1 -print -quit)" ]]
 }
 
@@ -130,7 +145,7 @@ MOCK_COMPOSE_STATUS=0 invoke_wrapper
 status=$?
 [[ "$status" == 0 ]]
 assert_runtime_clean
-grep -q '^compose run --rm --volume .*:/run/cycling-analytics-notification:rw --volume .*:/app/output:rw --env DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt --env CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=not scheduled cycling-analytics$' "$CALLS"
+grep -q '^compose run --rm --no-deps --volume .*:/run/cycling-analytics-notification:rw --volume .*:/app/output:rw --env DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt --env CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=not scheduled cycling-analytics$' "$CALLS"
 grep -q 'analytics container output' "$TMP/logs/analytics_refresh.log"
 grep -q 'START =====' "$TMP/logs/analytics_refresh.log"
 grep -q 'END status=0' "$TMP/logs/analytics_refresh.log"
@@ -147,11 +162,11 @@ if grep -Eq 'platform-topic-must-not-be-used' "$MOCK_NOTIFICATION_ARGS" "$MOCK_N
 # Missing analytics configuration never falls back to the platform topic.
 
 # The exact installed cron line enables an infrastructure-supplied next-run value.
-printf '%s\n' '30 2,20 * * * /home/tim/cycling-infrastructure/scripts/run_analytics_refresh.sh' >"$CRONTAB_STATE"
+printf '%s\n' '0 2,20 * * * COMPOSE_PROJECT_NAME=fixture COMPOSE_WRAPPER=/srv/cycling/config/d7/analytics-compose-no-deps.sh /bin/bash /home/tim/cycling-infrastructure/scripts/run_daily_platform.sh >> /srv/cycling/logs/platform/d7-scheduled.log 2>&1' >"$CRONTAB_STATE"
 reset_case
 MOCK_COMPOSE_STATUS=0 invoke_wrapper
-grep -q 'CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=20:30' "$CALLS"
-grep -q '^Next refresh: 20:30$' "$MOCK_NOTIFICATION_BODY"
+grep -q 'CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=after 20:00 cycling publication' "$CALLS"
+grep -q '^Next refresh: after 20:00 cycling publication$' "$MOCK_NOTIFICATION_BODY"
 : >"$CRONTAB_STATE"
 
 # Notification remains best effort and does not change render status.
@@ -254,12 +269,18 @@ for blocking_lock in analytics-deploy restore; do
   rmdir "$TMP/$blocking_lock.lock"
 done
 
-# Platform locks are intentionally irrelevant to this read-only consumer.
+# Manual readers cannot overlap writers or consume a withheld publication.
+for blocking_lock in platform-daily platform-validation platform-deployment; do
+  reset_case; mkdir "$TMP/$blocking_lock.lock"
+  if invoke_wrapper; then exit 1; fi
+  [[ -d "$TMP/$blocking_lock.lock" && ! -s "$CALLS" ]]
+  rmdir "$TMP/$blocking_lock.lock"
+done
 reset_case
-mkdir "$TMP/platform-daily.lock" "$TMP/platform-validation.lock" "$TMP/platform-deployment.lock"
-MOCK_COMPOSE_STATUS=0 invoke_wrapper
+if MOCK_READY=0 invoke_wrapper; then exit 1; fi
+if invoke_wrapper --from-daily; then exit 1; fi
+[[ ! -s "$CALLS" ]]
 assert_runtime_clean
-rmdir "$TMP/platform-daily.lock" "$TMP/platform-validation.lock" "$TMP/platform-deployment.lock"
 
 # No Git publication or scheduling command is part of the wrapper.
 if grep -Eq 'git (add|commit|push)|systemctl|crontab [^-]' "$CALLS"; then

@@ -24,7 +24,7 @@ read_compose_env_value() {
 
 send_platform_outer_failure_notification() {
   local exit_status="$1"
-  local pipeline="${2:-daily-platform}"
+  local pipeline="${2:-strava_revision_routine}"
   local env_file="${COMPOSE_ENV_FILE:-${COMPOSE_DIR:-.}/.env}"
   local topic="${NTFY_TOPIC:-}"
   local base_url="${NTFY_BASE_URL:-}"
@@ -42,12 +42,12 @@ send_platform_outer_failure_notification() {
   host="$(${HOSTNAME_BIN:-hostname} -s 2>/dev/null || printf unknown)"
   body="Host: $host
 Pipeline: $pipeline
-Status: FAILED
+Status: ${3:-FAILED}
 Exit status: $exit_status
 Timestamp: $(${DATE_BIN:-date} -Is)
 
-Context: Compose/container execution failed before the platform confirmed that its application failure notification was sent.
-Details: inspect the host platform_daily.log."
+Context: Routine publication not verified. Check the maintenance hold, current invocation and durable status.
+Details: inspect d7-scheduled.log and the exact d7-routine receipt."
 
   printf '%s\n' "$body" | "${CURL_BIN:-curl}" \
     --fail \

@@ -45,14 +45,18 @@ PY
     ln -- "$tmp" "$root/active.json"
     sha256sum "$root/active.json"
     ;;
-  release)
-    [[ $# == 3 && "$3" == OWNER_AUTHORISE_D7_RELEASE && "$2" =~ ^[0-9a-f]{64}$ ]]
-    [[ -d "$root/hold" && ! -L "$root/hold" && -f "$root/active.json" && ! -L "$root/active.json" ]]
-    printf '%s  %s\n' "$2" "$root/active.json" | sha256sum -c
+  release|release-deployment)
+    [[ $# == 3 && "$2" =~ ^[0-9a-f]{64}$ && -d "$root/hold" && ! -L "$root/hold" && ! -L "$root/active.json" ]]
+    if [[ $1 == release ]]; then
+      [[ "$3" == OWNER_AUTHORISE_D7_RELEASE && -f "$root/active.json" ]]
+      printf '%s  %s\n' "$2" "$root/active.json" | sha256sum -c
+    else
+      [[ "$3" == OWNER_AUTHORISE_DEPLOYMENT_RELEASE && ! -e "$root/active.json" ]]
+    fi
     drained
     # Keep the fence for every failure. Retain the original record and
     # retire the hold only after independently reviewed service release.
-    python3 -IB - "$root" "$2" <<'PY'
+    python3 -IB - "$root" "$2" "$1" <<'PY'
 import pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[1])
 with subprocess.Popen(["docker","exec","-i","cycling-mariadb","sh","-ec",
@@ -69,8 +73,18 @@ with subprocess.Popen(["docker","exec","-i","cycling-mariadb","sh","-ec",
         db.stdin.flush()
         if db.stdout.readline().strip() != "0":
             raise SystemExit("D7_RELEASE_ROUTINE_HOLD")
-        (root / ("released-" + sys.argv[2] + ".json")).hardlink_to(root / "active.json")
-        (root / "active.json").unlink()
+        if sys.argv[3] == "release":
+            (root / ("released-" + sys.argv[2] + ".json")).hardlink_to(root / "active.json")
+            (root / "active.json").unlink()
+        else:
+            import hashlib, json
+            routine = root.parent / "config/d7/routine"
+            authority = (routine / "authority.json").read_bytes()
+            baseline = (routine / "baseline.json").read_bytes()
+            if ((root / "active.json").exists() or
+                    hashlib.sha256(authority).hexdigest() != sys.argv[2] or
+                    hashlib.sha256(baseline).hexdigest() != json.loads(authority)["baseline_sha256"]):
+                raise SystemExit("DEPLOYMENT_RELEASE_PIN_MISMATCH")
         (root / "hold").rmdir()
     finally:
         db.stdin.close()

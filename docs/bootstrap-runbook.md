@@ -29,7 +29,7 @@ Stop immediately and do not enable schedules if any of these is true:
 - database restore fails or leaves a partial target;
 - the authoritative runtime credential asset is unavailable and re-authorisation is not deliberately planned;
 - any repository remote, intended commit, or clean working-tree state cannot be established;
-- image build, platform bootstrap, migration checksum verification, publication validation or full daily execution fails;
+- image build, applicable bootstrap, migration verification or live publication fails;
 - a material manual intervention is not recorded in the live findings log.
 
 After a failed manual stage, leave cron disabled. Destructive recovery is never part of generic host bootstrap.
@@ -376,6 +376,9 @@ This verification requires no platform image and reports metadata plus required 
 
 ## Phase 7 — Deploy current code and publisher runtime
 
+**Isolated restore only.** Verify the original ledger and protected evidence before any bootstrap. Test the matched revision. Use [database deployment](operations-guide.md#database-deployment) for an already admitted live estate.
+
+
 Clone the platform repository if absent, verify its remote and cleanliness, then deploy an intentional revision:
 
 ```bash
@@ -384,16 +387,12 @@ git clone https://github.com/tim-jc/cycling-platform.git   # only if absent
 git -C cycling-platform remote -v
 git -C cycling-platform status --porcelain
 cd /home/tim/cycling-infrastructure
-./scripts/deploy_platform.sh \
-  --ref INTENDED_PLATFORM_BRANCH_TAG_OR_SHA \
+./scripts/deploy_platform.sh --bootstrap-only \
+  --ref MATCHED_PLATFORM_SHA \
   --evidence-file /home/tim/recovery/recovery-evidence.txt
 ```
 
-The helper fetches origin/tags, refuses dirty infrastructure or platform trees, resolves and checks out the selected commit, builds the image, validates Compose with `config --quiet`, requires healthy MariaDB, runs platform bootstrap/migrations, publishes all repository-owned Reference data through the platform aggregate publisher, and runs publication validation. It records both repository SHAs, image identity, and gate results. It does not run ETL or alter schedules. A non-zero gate—including Reference publication—means deployment is incomplete.
-
-Reference publication is mandatory on every deployment and is safe when unchanged. Infrastructure invokes only `scripts/reference/publish_reference_data.R`; platform owns which Reference datasets it includes. After correcting malformed Reference data or a publisher defect, rerun the same deployment. No separate planned-events publication or infrastructure rollback step is required. A rollback ref must contain this aggregate entry point; older refs that predate the contract are not directly deployable under the current workflow.
-
-Omitting `--ref` deliberately selects the freshly fetched `origin/main` and is the normal latest-production deployment path. For deterministic rehearsals and incident recovery prefer an explicit recorded commit SHA. For rollback select a previously accepted SHA and assess database migration compatibility before rebuilding.
+This isolated path requires no installed authority, refuses cycling-prod and retains bootstrap, Reference and legacy publication checks. Stop on incompatible legacy expectations; never run a legacy writer to satisfy them. For exact DB.4A restore use the matched verification procedure without bootstrap or provider access.
 
 Restored production data and deployed application code have separate identities: the dump timestamp describes data; Git SHA and image ID describe executable state.
 
@@ -418,7 +417,7 @@ publishes.
 
 Historical backups may legitimately predate current schema. Current schema definition, character sets, collations, engines, migrations and drift validation belong to `cycling-platform`; infrastructure does not duplicate them.
 
-`deploy_platform.sh` invokes bootstrap/migrations, aggregate Reference publication and publication validation automatically. Version-controlled platform Reference data is therefore published at deployment, never by scheduled ingestion.
+Isolated bootstrap includes migrations. Code-only deployment performs no database writes.
 
 ```bash
 ./scripts/compose.sh run --rm cycling-platform \
@@ -451,61 +450,19 @@ exec mariadb --user="$MARIADB_USER" --batch --raw \
 
 The first rehearsal observed migration `001`, filename `001_enforce_canonical_collation.sql`. Do not hard-code a checksum in infrastructure: the platform migration framework must compare ledger checksums with its managed migration files. A ledger row alone is not proof; retain the successful bootstrap/checksum-validation log plus the ledger query.
 
-## Phase 10 — Run publication validation
+## Phases 10–11 — Restore versus return to service
 
-`deploy_platform.sh` invokes publication validation through the production Compose runtime after bootstrap and aggregate Reference publication:
+**Isolated:** verify the restored definitions, ledger, protected rows and credentials against recovery evidence. Record isolated acceptance only. No provider calls or publication; production scheduling remains disabled.
 
-```bash
-./scripts/compose.sh run --rm cycling-platform \
-  Rscript run_platform_validation.R --publication
-```
+**Live:** keep writers and consumers suspended. Restore the protected routine Compose override, authority, baseline, image, hook and configuration from independent custody. Verify database identity, ledger and product coverage. If a replacement target no longer matches the pins, stop for explicit readmission; never edit pins by hand.
 
-The deployment is incomplete if this gate fails. It is not ingestion and does not replace the separate full-pipeline acceptance run required later in recovery.
-
-## Phase 11 — Converge restored data and run the full platform pipeline
-
-Restore correctness establishes the selected recovery point. Catch-up is a
-separate operation: provider ingestion can advance Raw beyond restored
-Silver/Gold. Run the normal wrapper once. If its publication gate reports Raw
-successes missing from Silver, perform the proven Silver repair, validate, and
-then run the complete wrapper again:
-
-```bash
-./scripts/run_daily_platform.sh
-./scripts/compose.sh run --rm cycling-platform Rscript run_silver.R repair
-./scripts/compose.sh run --rm cycling-platform \
-  Rscript run_platform_validation.R --publication
-./scripts/run_daily_platform.sh
-```
-
-Do not enable schedules until the final daily run, notifications, Silver and
-Gold checks all pass.
-
-Run the normal production wrapper, which itself uses Compose and records logs:
-
-```bash
-start_time="$(date -Is)"
-/home/tim/cycling-infrastructure/scripts/run_daily_platform.sh
-run_status=$?
-finish_time="$(date -Is)"
-printf 'start=%s finish=%s status=%s\n' "$start_time" "$finish_time" "$run_status"
-```
-
-Record start/finish, exit status, log path, notification result, reported
-physical host and backup-health result. A restored host reports the age present
-in restored Admin observability, which necessarily predates the backup set
-containing that Admin dump. This can be critical even when
-`latest_success.json` and verified Mac files prove a newer physical recovery
-point exists. Record both authorities: Admin metadata for platform
-observability and the Mac inventory for physical recovery availability.
-Production backup health is not confirmed until the Mac artefact is fresh; a
-later successful backup reconciles Admin metadata.
+Only after live admission and deliberate maintenance release, run `./scripts/run_daily_platform.sh` once with the reviewed Compose project and hook as in the [operations guide](operations-guide.md#database-deployment). Require the verified publication marker, exact durable SUCCESS and actual Analytics success. Check physical backup availability separately from restored Admin history. Keep consumers and schedules suspended on failure.
 
 ## Phase 12 — Enable schedules
 
-Do not enable schedules until platform bootstrap/checksums, migration evidence, publication validation, a full daily run, notifications, host identity and backup reporting have all been reviewed.
+Only after live acceptance, review publication, Analytics, host identity, backup and outstanding work. Never install production schedules on an isolated target.
 
-Production activation:
+Production activation (use the reviewed Compose project and hook from the operations guide):
 
 ```bash
 cd /home/tim/cycling-infrastructure
@@ -521,14 +478,7 @@ controlled render-and-publication run as described in
 [cloudflare-pages-publication.md](cloudflare-pages-publication.md). The
 credential is not part of `compose/.env` or `runtime.Renviron`.
 
-The reviewed managed block schedules:
-
-- platform daily processing at 02:00 and 20:00;
-- analytics refresh at 02:30 and 20:30;
-- deep platform validation at 03:30.
-
-The analytics offset is deliberately not a dependency on platform completion.
-The Mac has no production analytics schedule and is not a publication fallback.
+The managed block runs the routine at 02:00 and 20:00. Analytics follows matching durable SUCCESS. There is no independent Analytics or Validation job.
 
 The installer owns one marked block, preserves unrelated entries and avoids duplicates. Bootstrap never invokes it.
 
@@ -544,7 +494,7 @@ Complete [recovery-rehearsal-template.md](recovery-rehearsal-template.md) with:
 - dump prefix/timestamp and restore log;
 - runtime ciphertext identifier/digest/freshness;
 - migration ledger and checksum-validation evidence;
-- platform publication validation, full-run results, and controlled analytics render/publication result;
+- isolated verification results, or live routine publication and dependent Analytics evidence;
 - notifications, physical host identity and backup-health status;
 - every defect, discovery, deviation and manual intervention;
 - schedule state and unresolved findings.
@@ -558,18 +508,11 @@ Create a compact, owner-only acceptance record as well:
   --restore-completed-at YYYY-MM-DDTHH:MM:SSZ \
   --static-config passed --runtime-credentials passed \
   --deployment-ready passed \
-  --bootstrap-migration passed --catch-up passed \
-  --publication-validation passed --daily-result passed \
-  --operational-checks passed \
-  --daily-duration-seconds SECONDS
+  --bootstrap-migration passed --operational-checks passed \
+  --isolated
 ```
 
-It records database restoration, static and runtime credential verification,
-deployment readiness, bootstrap/migrations, restored-state publication
-validation, provider catch-up, the final normal daily run and final operational
-checks as separate gates. It also rechecks protected metadata, MariaDB health,
-managed locks, platform containers, repository/image identities and schedule
-state. On an isolated host, production scheduling remains disabled.
+For live acceptance instead of `--isolated`, use `--live-receipt /srv/cycling/logs/platform/d7-routine.EXACT_SUFFIX --analytics passed` after the controlled invocation and verified Analytics outcome, before restoring cron. Use separate output files. Isolated acceptance records `live_service=not_tested`; it cannot establish live catch-up or authorise scheduling.
 
 ## Recovery command sequence
 
@@ -637,7 +580,7 @@ set -o pipefail
 cd /home/tim
 git clone https://github.com/tim-jc/cycling-platform.git
 cd /home/tim/cycling-infrastructure
-./scripts/deploy_platform.sh --ref PLATFORM_SHA \
+./scripts/deploy_platform.sh --bootstrap-only --ref PLATFORM_SHA \
   --evidence-file /home/tim/recovery/recovery-evidence.txt
 
 # clone/deploy compatible analytics revision and pinned publisher runtime
@@ -647,15 +590,11 @@ cd /home/tim/cycling-infrastructure
 ./scripts/deploy_analytics.sh --ref ANALYTICS_SHA
 ./scripts/compose.sh build cloudflare-pages-publisher
 
-# deploy_platform.sh already ran bootstrap/migrations and publication validation;
+# Isolated bootstrap only. Live recovery requires separate admission and publication;
 # retain its evidence, then independently inspect the migration ledger.
 ./scripts/compose.sh exec -T mariadb sh -c '
 export MYSQL_PWD="$MARIADB_PASSWORD"
 exec mariadb --user="$MARIADB_USER" --batch --raw --execute="SELECT migration_version, migration_filename, migration_checksum, applied_at FROM cycling_platform_admin.schema_migration ORDER BY migration_version;"
 '
-./scripts/run_daily_platform.sh
-./scripts/run_analytics_refresh.sh
-
-# Confirm render, complete artefact, Cloudflare publication and notification;
-# then record acceptance. Leave isolated-host cron disabled.
+# Stop here. Record isolated acceptance only.
 ```
