@@ -32,6 +32,18 @@ def metadata(text):
     require(rows['ledger'],'empty migration ledger requires review')
     return rows
 
+def validate_database_image(docker,reference,db_image):
+    tagged=isinstance(reference,str) and reference.startswith('mariadb:')
+    require(tagged or reference==db_image,'unexpected database image family/reference')
+    fields='{"Id":{{json .Id}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"RepoDigests":{{json .RepoDigests}}}'
+    image=json.loads(invoke(docker+['image','inspect',db_image,'--format',fields]))
+    require(image.get('Id')==db_image,'resolved database image identity mismatch')
+    require(image.get('Os')=='linux' and image.get('Architecture')=='arm64','unqualified database image architecture')
+    if not tagged:
+        digests=image.get('RepoDigests')
+        require(isinstance(digests,list) and all(isinstance(x,str) for x in digests), 'missing database image provenance')
+        require(any(re.fullmatch(r'(?:docker\.io/library/)?mariadb@sha256:[a-f0-9]{64}',x) for x in digests),'unverified immutable MariaDB image provenance')
+
 class LocalSource:
     def __init__(self,context,endpoint,host,container,db_image,scope,lifetime,synthetic=False,cleanup=False):
         require(socket.gethostname().split('.')[0]==host,'local host mismatch')
@@ -47,7 +59,7 @@ class LocalSource:
         row=json.loads(invoke(self.docker+['inspect','--format',fields,container]))
         require(row['Id']==container,'full immutable container ID required')
         require(row['Image']==db_image and row['State'].get('Health',{}).get('Status')=='healthy','database image/health mismatch')
-        require(row['Config']['Image'].startswith('mariadb:'),'unexpected database image family')
+        validate_database_image(self.docker,row['Config']['Image'],db_image)
         if synthetic:
             labels=row['Config']['Labels'];require(labels.get('org.cycling.db-assurance')=='db2','synthetic mode requires DB.2 label')
             require(not row['HostConfig']['PortBindings'] and len(row['NetworkSettings']['Networks'])==1,'DB.2 isolation mismatch')

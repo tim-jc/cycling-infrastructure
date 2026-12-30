@@ -7,6 +7,78 @@ import local_recovery_capture as l
 import maintenance_capture as m
 PROJECT=os.environ.get('M1_TEST_PROJECT','');OUT=pathlib.Path(os.environ.get('M1_TEST_OUTPUT','/nonexistent'))
 spec=importlib.util.spec_from_file_location('original_tests',ROOT/'tests/test_maintenance_capture.py');original=importlib.util.module_from_spec(spec);spec.loader.exec_module(original)
+class ImageFamilyTests(unittest.TestCase):
+ image='sha256:'+'a'*64
+ def evidence(self,**changes):
+  row={'Id':self.image,'Os':'linux','Architecture':'arm64','RepoDigests':['mariadb@sha256:'+'b'*64]};row.update(changes);return row
+ def validate(self,reference,row):
+  with mock.patch.object(l,'invoke',return_value=json.dumps(row).encode()) as inspected:
+   l.validate_database_image(['docker','--host','unix:///synthetic.sock'],reference,self.image)
+   self.assertIn(self.image,inspected.call_args.args[0])
+ def test_tagged_reference_preserved(self):
+  for ref in ['mariadb:11','mariadb:11.8.8@sha256:'+'b'*64]:
+   with self.subTest(reference=ref):self.validate(ref,self.evidence(RepoDigests=None))
+ def test_immutable_official_provenance(self):
+  for repository in ['mariadb','docker.io/library/mariadb']:
+   with self.subTest(repository=repository):self.validate(self.image,self.evidence(RepoDigests=[repository+'@sha256:'+'b'*64]))
+ def test_immutable_unrelated_or_missing_provenance_refused(self):
+  for digests in [None,[],['redis@sha256:'+'b'*64],['private.example/mariadb@sha256:'+'b'*64],['mariadb:11'],['mariadb@sha256:bad'],[None]]:
+   with self.subTest(digests=digests),self.assertRaises(m.CaptureError):self.validate(self.image,self.evidence(RepoDigests=digests))
+  row=self.evidence();del row['RepoDigests']
+  with self.assertRaises(m.CaptureError):self.validate(self.image,row)
+ def test_missing_mismatched_identity_or_architecture_refused(self):
+  for key,value in [('Id','sha256:'+'c'*64),('Os','windows'),('Architecture','amd64')]:
+   for missing in [False,True]:
+    row=self.evidence();row.pop(key) if missing else row.update({key:value})
+    with self.subTest(key=key,missing=missing),self.assertRaises(m.CaptureError):self.validate(self.image,row)
+ def test_reference_mismatch_refused_before_inspection(self):
+  for ref in ['sha256:'+'c'*64,'redis:latest','',None]:
+   with self.subTest(reference=ref),mock.patch.object(l,'invoke',side_effect=AssertionError('must refuse before Docker access')),self.assertRaises(m.CaptureError):
+    l.validate_database_image([],ref,self.image)
+ def test_existing_source_guards_preserved(self):
+  endpoint='unix:///synthetic.sock';host=socket.gethostname().split('.')[0];container='d'*64
+  good={'Id':container,'Image':self.image,'State':{'Health':{'Status':'healthy'}},'Config':{'Image':self.image,'Labels':{'org.cycling.db-assurance':'db2'}},'HostConfig':{'PortBindings':{}},'NetworkSettings':{'Networks':{'synthetic':{}}}}
+  def construct(changes=None,facts='11.8.8-MariaDB\taarch64'):
+   row=json.loads(json.dumps(good))
+   if changes:changes(row)
+   def invoke(args,**kwargs):
+    if 'context' in args:return (endpoint+'\n').encode()
+    if 'image' in args:return json.dumps(self.evidence()).encode()
+    if 'network' in args:return b'[{"Internal":true}]'
+    return json.dumps(row).encode()
+   def call(source,action,*args,**kwargs):return {'epoch':'123','sessions':'','preflight':facts}[action]
+   with mock.patch.object(l,'invoke',side_effect=invoke),mock.patch.object(l.LocalSource,'call',call):
+    return l.LocalSource('synthetic',endpoint,host,container,self.image,'e'*32,10,True)
+  self.assertEqual(construct().identity['database_image'],self.image)
+  cases=[lambda r:r.update(Id='f'*64),lambda r:r.update(Image='sha256:'+'f'*64),lambda r:r['State']['Health'].update(Status='unhealthy'),lambda r:r['Config']['Labels'].clear(),lambda r:r['HostConfig'].update(PortBindings={'3306/tcp':[]})]
+  for n,change in enumerate(cases):
+   with self.subTest(case=n),self.assertRaises(m.CaptureError):construct(change)
+  for facts in ['11.7.0-MariaDB\taarch64','11.8.8-MariaDB\tx86_64']:
+   with self.subTest(facts=facts),self.assertRaises(m.CaptureError):construct(facts=facts)
+
+@unittest.skipUnless(PROJECT.startswith('db2-m1') and OUT.is_dir(),'explicit local Docker evidence directory required')
+class ImageFamilyDockerTests(unittest.TestCase):
+ def test_real_tagged_immutable_and_unrelated_images(self):
+  docker=['docker','--context','desktop-linux'];endpoint='unix://'+str(pathlib.Path.home()/'.docker/run/docker.sock')
+  self.assertEqual(l.invoke(docker+['context','inspect','desktop-linux','--format','{{.Endpoints.docker.Host}}']).decode().strip(),endpoint)
+  docker=['docker','--host',endpoint];image=l.invoke(docker+['image','inspect',m.IMAGE,'--format','{{.Id}}']).decode().strip();containers=[];unrelated=None;results=[]
+  context=OUT/'unrelated-image';context.mkdir();scope=__import__('uuid').uuid4().hex
+  (context/'Dockerfile').write_text('FROM scratch\nLABEL org.cycling.ob-c01='+scope+'\nCMD ["/synthetic-never-started"]\n')
+  try:
+   unrelated=l.invoke(docker+['build','--network=none','--platform=linux/arm64','--quiet',str(context)],timeout=90).decode().strip()
+   for name,ref,expected,accepted in [('tagged','mariadb:11.8.8',image,True),('immutable',image,image,True),('unrelated',unrelated,unrelated,False)]:
+    cid=l.invoke(docker+['create','--name',PROJECT+'-'+name,'--network','none','--pull','never',ref]).decode().strip();containers.append(cid)
+    fields='{'+ '"Image":{{json .Image}},"Reference":{{json .Config.Image}},"State":{{json .State.Status}}'+'}'
+    row=json.loads(l.invoke(docker+['inspect','--format',fields,cid]));self.assertEqual(row['Image'],expected);self.assertEqual(row['State'],'created')
+    if accepted:l.validate_database_image(docker,row['Reference'],expected)
+    else:
+     with self.assertRaisesRegex(m.CaptureError,'provenance'):l.validate_database_image(docker,row['Reference'],expected)
+    results.append({'case':name,'accepted':accepted,'container_image':row['Image'],'configured_reference':row['Reference'],'state':'created; never started'})
+  finally:
+   for cid in containers:l.invoke(docker+['rm',cid])
+   if unrelated:l.invoke(docker+['image','rm',unrelated])
+  (OUT/'docker-image-validation.json').write_text(json.dumps({'cases':results,'owned_inert_containers_removed':True,'owned_unrelated_image_removed':True,'database_or_acquisition_execution':False},indent=2))
+
 @unittest.skipUnless(PROJECT.startswith('db2-m1') and OUT.is_dir(),'explicit disposable environment required')
 class LocalTests(unittest.TestCase):
  @classmethod
