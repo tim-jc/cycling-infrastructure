@@ -324,7 +324,7 @@ Require `D7_HOLD_INSTALLED_DRAIN_AND_VERIFY`. Suspend other relevant jobs, Mac b
   test "$(git rev-parse origin/main)" = "$infra"
   git merge --ff-only "$infra"
   test "$(git rev-parse HEAD)" = "$infra"
-  python3 -IB scripts/local_recovery_capture.py capture "$out/matched" \
+  python3 -EBs scripts/local_recovery_capture.py capture "$out/matched" \
     --context default --endpoint unix:///var/run/docker.sock --host cycling-prod \
     --container "$db" --database-image "$dbimage" --platform-image "$image" \
     --platform-repo /home/tim/cycling-platform --revision "$rev" \
@@ -347,7 +347,7 @@ Require `L2_ACQUISITION_COMPLETE`. Use these bounds only if approved for the obs
   [[ "$out" =~ ^/home/tim/database-release\.[a-zA-Z0-9]+$ ]]
   dest="$(mktemp -d "$parent/production.XXXXXXXX")"
   scp -rp -o StrictHostKeyChecking=yes "tim@cycling-prod:$out/matched" "$dest/"
-  python3 -IB "$repo/scripts/local_recovery_capture.py" verify "$dest/matched"
+  python3 -EBs "$repo/scripts/local_recovery_capture.py" verify "$dest/matched"
   cd "$dest/matched"
   printf 'Retain %s\n' "$PWD"
   shasum -a 256 package.json execution.json PACKAGE-SHA256SUMS

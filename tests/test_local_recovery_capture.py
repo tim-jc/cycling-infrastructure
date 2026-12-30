@@ -7,6 +7,29 @@ import local_recovery_capture as l
 import maintenance_capture as m
 PROJECT=os.environ.get('M1_TEST_PROJECT','');OUT=pathlib.Path(os.environ.get('M1_TEST_OUTPUT','/nonexistent'))
 spec=importlib.util.spec_from_file_location('original_tests',ROOT/'tests/test_maintenance_capture.py');original=importlib.util.module_from_spec(spec);spec.loader.exec_module(original)
+class RecoveryInvocationTests(unittest.TestCase):
+ def test_deployment_python_flags_reach_real_verifier(self):
+  import shlex
+  lines=(ROOT/'scripts/deploy_platform.sh').read_text().splitlines()
+  command=next(shlex.split(line.strip()) for line in lines if '"$SCRIPT_DIR/local_recovery_capture.py" verify' in line)
+  self.assertEqual(command[:2],['python3','-EBs'])
+  command[2]=str(ROOT/'scripts/local_recovery_capture.py')
+  with l.tempfile.TemporaryDirectory() as tmp:
+   out=pathlib.Path(tmp)/'package';out.mkdir();command[4]=str(out)
+   # Minimal synthetic verifier fixture, not an acquisition or recovery point.
+   state={'phase':'COMPLETE','capture_validity':'ATTESTED','package':'SEALED','resolution':'RESOLVED','release':'RELEASED','capture_id':'synthetic-invocation-test'}
+   (out/'state.json').write_text(json.dumps(state))
+   package={'capture_id':state['capture_id'],'files':[{'file':'state.json','bytes':(out/'state.json').stat().st_size,'sha256':m.file_hash(out/'state.json')}]}
+   (out/'package.json').write_text(json.dumps(package))
+   (out/'PACKAGE-SHA256SUMS').write_text(''.join(m.file_hash(out/name)+'  '+name+'\n' for name in ['state.json','package.json']))
+   receipt={'worker_exit':0,'capture_id':state['capture_id'],'package_sha256':m.file_hash(out/'package.json'),'state_sha256':m.file_hash(out/'state.json')}
+   (out/'execution.json').write_text(json.dumps(receipt))
+   r=subprocess.run(command,cwd=tmp,env=l.ENV,capture_output=True,text=True,timeout=10)
+   self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(r.stdout.strip(),'L2_PACKAGE_VERIFIED')
+   (out/'state.json').write_text(json.dumps(dict(state,phase='FAILED')))
+   r=subprocess.run(command,cwd=tmp,env=l.ENV,capture_output=True,text=True,timeout=10)
+   self.assertNotEqual(r.returncode,0);self.assertIn('L2_REFUSED: acquisition incomplete/invalid',r.stderr);self.assertNotIn('ModuleNotFoundError',r.stderr)
+
 class ImageFamilyTests(unittest.TestCase):
  image='sha256:'+'a'*64
  def evidence(self,**changes):

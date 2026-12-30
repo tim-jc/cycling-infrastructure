@@ -291,7 +291,7 @@ if [[ "$MODE" != bootstrap ]]; then
   extra=()
   if [[ "$MODE" == database ]]; then
     CURRENT_STAGE="matched recovery and database plan"
-    python3 -IB "$SCRIPT_DIR/local_recovery_capture.py" verify "$recovery"
+    python3 -EBs "$SCRIPT_DIR/local_recovery_capture.py" verify "$recovery"
     [[ "$(sha256sum "$recovery/package.json" | cut -d' ' -f1)" == "$package_sha" ]] || fail 'Recovery package pin mismatch.'
     hold_since="$(stat -c %Y /srv/cycling/maintenance/hold)"
     jq -e --argjson hold "$hold_since" '(.created_at_utc | fromdateiso8601) >= $hold' "$recovery/state.json" >/dev/null ||

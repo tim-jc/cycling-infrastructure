@@ -318,6 +318,27 @@ database_deploy() { run_deploy --database-deployment --recovery "$TMP/package" "
 if database_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 mkdir "$TMP/maintenance/hold"
 printf '{"created_at_utc":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$TMP/package/state.json"
+# Execute the actual adjacent recovery modules through the deployment invocation.
+# The invalid synthetic package must refuse before any planning or database write.
+cp "$TMP/package/package.json" "$TMP/package-before"
+cp "$TMP/package/state.json" "$TMP/state-before"
+for file in local_recovery_capture.py maintenance_capture.py local_recovery_source.sh maintenance_capture_source.sh local_recovery_metadata.sql; do
+  cp "$ROOT/scripts/$file" "$TMP/$file"
+done
+printf '%s\n' '{"files":[]}' >"$TMP/package/package.json"
+printf '%s\n' '{"phase":"FAILED"}' >"$TMP/package/state.json"
+if database_deploy >"$TMP/out" 2>"$TMP/err"; then echo 'invalid recovery accepted' >&2; exit 1; fi
+grep -Fq 'L2_REFUSED: acquisition incomplete/invalid' "$TMP/err"
+assert_not_called 'database-plan'
+assert_not_called 'database-apply'
+[[ ! -e "$TMP/mutated" && -d "$TMP/maintenance/hold" ]]
+cmp "$dir/authority.json" "$TMP/previous"
+cmp "$dir/baseline.json" "$TMP/before-baseline"
+echo ACTUAL_RECOVERY_VERIFIER_REFUSAL_BEFORE_DATABASE_PLAN_VERIFIED
+# Remaining activation cases keep their established simulated recovery boundary.
+cp "$TMP/package-before" "$TMP/package/package.json"
+cp "$TMP/state-before" "$TMP/package/state.json"
+printf '%s\n' 'print("L2_PACKAGE_VERIFIED")' >"$TMP/local_recovery_capture.py"
 export FAIL_STAGE=baseline
 if database_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 [[ -f "$TMP/mutated" && -d "$TMP/maintenance/hold" ]] || { cat "$TMP/err" >&2; exit 1; }
