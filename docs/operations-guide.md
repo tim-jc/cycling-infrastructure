@@ -220,6 +220,18 @@ The default ref is freshly fetched `origin/main`; use `--ref FULL_COMMIT` for a 
 
 A failed build or admission leaves the active authority intact, even if the checkout and base image changed. After an activation error, inspect the installed digest before doing anything else. Do not blindly retry or retag an image. Rollback requires a compatible ledger, runtime, product versions and durable state; an old image alone is insufficient. Confirm the first new routine receipt and matching durable SUCCESS, then the dependent Analytics publication.
 
+With `--evidence-file`, failures retain a separate private `FILE.failed.XXXXXXXX/`
+beside the requested successful evidence file. `failure.txt` records the precise
+stage, deployment exit, last admission command/validation statuses and available
+release/recovery pins. Reviewed old, candidate and activated admission stdout,
+stderr and validation diagnostics are retained when present, before temporary
+cleanup, together with the reviewed migration plan when available.
+Files are 0600 in a 0700 directory; no environment, credential files or
+population baselines are copied. The successful evidence format is unchanged.
+If retention fails or no destination was supplied, the failed temporary candidate
+is retained and its path reported. Preserve that evidence and resolve the failed
+stage under maintenance; never discard unexpected stdout to manufacture a receipt.
+
 For ordinary runs, the wrapper accepts a fresh verified cycling marker with
 matching durable SUCCESS, or exit 2 with terminal FAILED and
 `google_health_failed_cycling_ready`. It runs Analytics in both cases and

@@ -10,6 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$TMP/infra/.git" "$TMP/platform/.git" "$TMP/bin" "$TMP/locks"
+mkdir -m 700 "$TMP/evidence"
 CALLS="$TMP/calls"
 export CALLS FAIL_STAGE="" MOCK_ORIGIN="https://github.com/tim-jc/cycling-platform"
 
@@ -91,13 +92,32 @@ case "$1" in
   -f)
     [[ "$*" == *'--no-deps --pull never'* ]] || exit 2
     case "$*" in
-      *database-plan*) echo '{"outcome":"DATABASE_RELEASE_PLANNED","pending":[{"migration_version":"036"}]}' ;;
+      *database-plan*) [[ "$FAIL_STAGE" != real-old-admission ]] || exit 23; echo '{"outcome":"DATABASE_RELEASE_PLANNED","pending":[{"migration_version":"036"}]}' ;;
       *database-apply*) touch "$TEST_ROOT/mutated"; echo '{"outcome":"DATABASE_RELEASE_APPLIED","migrations":["036"]}' ;;
       *database-baseline*) [[ "$FAIL_STAGE" != baseline ]] || exit 1; printf '{"outcome":"AFFECTED_BASELINE_VERIFIED","ledger":"036"}' ;;
       *prepare-release*) cat "$TEST_ROOT/candidate.json" ;;
       *'--vanilla -e'*)
         [[ "$*" == *'history_fixture_hash("scripts/operations/run_strava_routine.R")'* ]] || exit 2
-        [[ "$D7_PLATFORM_IMAGE" == "$PINNED_IMAGE" && "$FAIL_STAGE" != old-admission ]] || exit 1
+        [[ "$D7_PLATFORM_IMAGE" == "$PINNED_IMAGE" ]] || exit 1
+        if [[ "$FAIL_STAGE" == real-old-admission ]]; then
+          args=("$@")
+          for ((i=0;i<${#args[@]}-2;i++)); do
+            if [[ "${args[i]} ${args[i+1]}" == '--vanilla -e' ]]; then
+              cd "$TEST_ROOT/old-r"
+              exec Rscript --vanilla -e "${args[i+2]}" "${!#}"
+            fi
+          done
+          exit 2
+        fi
+        case "$FAIL_STAGE" in
+          old-admission) printf '{"outcome":"ROUTINE_RELEASE_ADMITTED","authority_sha256":"%s"}\n' "${!#}"; echo 'synthetic admission refused' >&2; exit 19 ;;
+          receipt-malformed) echo '{invalid'; exit 0 ;;
+          receipt-contaminated) echo '[1] TRUE' ;;
+          receipt-array) echo '[]'; exit 0 ;;
+          receipt-wrong-pin) echo '{"outcome":"ROUTINE_RELEASE_ADMITTED","authority_sha256":"wrong"}'; exit 0 ;;
+          receipt-wrong-outcome) echo '{"outcome":"REFUSED"}'; exit 0 ;;
+          receipt-multiple) printf '{"outcome":"ROUTINE_RELEASE_ADMITTED","authority_sha256":"%s"}\n' "${!#}" ;;
+        esac
         printf '{"outcome":"ROUTINE_RELEASE_ADMITTED","authority_sha256":"%s"}\n' "${!#}" ;;
       *admit-only*)
         [[ "$FAIL_STAGE" != admission ]] || exit 1
@@ -137,7 +157,7 @@ run_deploy() {
   DAILY_LOCK_DIR="$TMP/daily.lock" \
   VALIDATION_LOCK_DIR="$TMP/validation.lock" \
   RESTORE_LOCK_DIR="$TMP/restore.lock" \
-  "${TEST_DEPLOY:-$ROOT/scripts/deploy_platform.sh}" "$@"
+  "${TEST_DEPLOY:-$ROOT/scripts/deploy_platform.sh}" "$@" --evidence-file "${TEST_EVIDENCE_FILE:-$TMP/evidence/deployment.txt}"
 }
 
 legacy_deploy() { run_deploy --bootstrap-only; }
@@ -342,6 +362,9 @@ printf '%s\n' 'print("L2_PACKAGE_VERIFIED")' >"$TMP/local_recovery_capture.py"
 export FAIL_STAGE=baseline
 if database_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 [[ -f "$TMP/mutated" && -d "$TMP/maintenance/hold" ]] || { cat "$TMP/err" >&2; exit 1; }
+failed="$(sed -n 's/^\[deploy-platform\] Failure evidence: //p' "$TMP/err" | tail -1)"
+[[ -f "$failed/old-admission.stdout" && -f "$failed/plan.json" ]]
+grep -Fxq 'stage=independent baseline verification' "$failed/failure.txt"
 cmp "$dir/authority.json" "$TMP/previous"
 cmp "$dir/baseline.json" "$TMP/before-baseline"
 export FAIL_STAGE=""
@@ -357,6 +380,7 @@ chmod u+w "$dir/baseline.json" "$dir/authority.json"
 cp "$TMP/before-baseline" "$dir/baseline.json"
 jq -cj 'del(.revision,.image_id)' "$TMP/previous" >"$dir/authority.json"
 test "$(shasum -a 256 "$dir/authority.json" | cut -d' ' -f1)" = "$old_sha"
+cp "$dir/authority.json" "$TMP/pinned-before"
 jq -cj --arg rev "$old_rev" --arg image "$old_image" '.application={revision:$rev,image_id:$image}' \
   "$TMP/package/acquisition.json" >"$TMP/old-acquisition.json"
 mv "$TMP/old-acquisition.json" "$TMP/package/acquisition.json"
@@ -364,6 +388,118 @@ rm "$TMP/mutated"
 export FAIL_STAGE=old-admission
 if database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 [[ ! -e "$TMP/mutated" && -d "$TMP/maintenance/hold" ]]
+failed="$(sed -n 's/^\[deploy-platform\] Failure evidence: //p' "$TMP/err" | tail -1)"
+grep -Fxq 'admission_command_exit_status=19' "$failed/failure.txt"
+grep -Fxq 'admission_validation_exit_status=not_run' "$failed/failure.txt"
+grep -Fxq 'synthetic admission refused' "$failed/old-admission.stderr"
+for failure in receipt-malformed receipt-contaminated receipt-array receipt-multiple receipt-wrong-pin receipt-wrong-outcome; do
+  export FAIL_STAGE="$failure"
+  if database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then echo "invalid receipt accepted: $failure" >&2; exit 1; fi
+  assert_not_called database-plan
+  assert_not_called database-apply
+  [[ ! -e "$TMP/mutated" && -d "$TMP/maintenance/hold" ]]
+  cmp "$dir/authority.json" "$TMP/pinned-before"
+  cmp "$dir/baseline.json" "$TMP/before-baseline"
+  failed="$(sed -n 's/^\[deploy-platform\] Failure evidence: //p' "$TMP/err" | tail -1)"
+  grep -Fxq 'stage=old-release admission receipt validation' "$failed/failure.txt"
+  grep -Fxq 'admission_command_exit_status=0' "$failed/failure.txt"
+  ! grep -Fxq 'admission_validation_exit_status=0' "$failed/failure.txt"
+  grep -Fxq "previous_authority=$old_sha" "$failed/failure.txt"
+  grep -Fxq "recovery_package=$package" "$failed/failure.txt"
+  [[ -f "$failed/old-admission.stdout" && -f "$failed/old-admission.stderr" && -f "$failed/old-admission-validation.stderr" ]]
+  candidate_path="$(sed -n 's/^temporary_candidate=//p' "$failed/failure.txt")"
+  [[ -n "$candidate_path" && ! -e "$candidate_path" ]]
+  python3 -IB - "$failed" <<'PY'
+import pathlib,stat,sys
+p=pathlib.Path(sys.argv[1]);assert stat.S_IMODE(p.stat().st_mode)==0o700
+assert all(stat.S_IMODE(f.stat().st_mode)==0o600 for f in p.iterdir())
+PY
+done
+echo STRICT_ADMISSION_AND_PRIVATE_FAILURE_RETENTION_VERIFIED
+cat "$failed/failure.txt"
+# Real R executes the complete inline producer. The exact old admission,
+# transaction, lock, Silver gate and JSON functions come from immutable Git;
+# filesystem/identity/catalogue and DBI operations are synthetic boundaries.
+old_platform=8c1a21fb89ca1c041668f6792f615ca0d3d207c5
+if command -v Rscript >/dev/null &&
+   Rscript --vanilla -e 'stopifnot(requireNamespace("DBI",quietly=TRUE),requireNamespace("jsonlite",quietly=TRUE))' >/dev/null 2>&1 &&
+   git -C "$ROOT/../cycling-platform" cat-file -e "$old_platform:R/ingestion/strava_routine.R" 2>/dev/null; then
+  mkdir "$TMP/old-r"
+  for path in R/database/revision_transaction.R R/ingestion/strava_routine.R R/utils/platform_run_lock.R R/ingestion/assess_strava_history.R R/transforms/reconcile_silver_activity.R; do
+    git -C "$ROOT/../cycling-platform" show "$old_platform:$path" >"$TMP/old-r/${path##*/}"
+  done
+  cat >"$TMP/old-r/bootstrap.R" <<'R'
+suppressPackageStartupMessages(library(DBI))
+invisible(methods::setClass("OBC03Connection",contains="DBIConnection"))
+invisible(methods::setMethod("dbBegin","OBC03Connection",function(conn,...) invisible(TRUE)))
+invisible(methods::setMethod("dbExecute",c(conn="OBC03Connection",statement="character"),function(conn,statement,...) 0L))
+invisible(methods::setMethod("dbRollback","OBC03Connection",function(conn,...) invisible(TRUE)))
+invisible(methods::setMethod("dbCommit","OBC03Connection",function(conn,...) invisible(TRUE)))
+invisible(methods::setMethod("dbIsValid","OBC03Connection",function(dbObj,...) TRUE))
+invisible(methods::setMethod("dbGetQuery",c(conn="OBC03Connection",statement="character"),function(conn,statement,...) {
+  if (grepl("GET_LOCK",statement,fixed=TRUE)) return(data.frame(acquired=1L))
+  if (grepl("RELEASE_LOCK",statement,fixed=TRUE)) return(data.frame(released=1L))
+  if (grepl("@@in_transaction",statement,fixed=TRUE)) return(data.frame(active=0L))
+  stop("unexpected DBI probe")
+}))
+invisible(methods::setMethod("dbDisconnect","OBC03Connection",function(conn,...) invisible(TRUE)))
+source("revision_transaction.R");source("strava_routine.R");source("platform_run_lock.R");source("reconcile_silver_activity.R")
+for (expr in parse("assess_strava_history.R")) if (is.call(expr) && identical(expr[[1L]],as.name("<-")) && identical(expr[[2L]],as.name("history_json"))) eval(expr)
+h <- paste(rep("f",64),collapse="")
+strava_routine_active <- function() TRUE
+history_production_active <- function() FALSE
+canonical_id <- function(x) stopifnot(identical(x,"1"))
+history_operator_schema <- function(con) list(host="fixture",ledger="035")
+history_fixture_hash <- function(path) h
+history_fixture_application_hash <- function() h
+history_fixture_db_hash <- function(con) h
+history_seal <- function(x) h
+gold_revision_settings <- function(config) list()
+silver_activity_laps_transform_version <- function() "fixture-laps-v1"
+strava_child_scope <- function(q,scope) "1"
+routine_stream_policy_version <- function() "fixture"
+child_handoff_hex <- function(x) is.character(x) && grepl("^[a-f0-9]{64}$",x)
+child_handoff_int <- function(x,lower,upper) x>=lower && x<=upper
+canonical_sql <- function(con) list(q=function(sql,...) {
+  if (grepl("@@tx_read_only",sql,fixed=TRUE)) return(data.frame(ro=1L))
+  if (grepl("pipeline_run",sql,fixed=TRUE)) return(data.frame())
+  if (grepl("IS_USED_LOCK",sql,fixed=TRUE)) return(data.frame(allowed=1L))
+  if (grepl("data_source",sql,fixed=TRUE) || grepl("gold_reconciliation_receipt",sql,fixed=TRUE)) return(data.frame(present=1L))
+  stop("unexpected catalogue probe")
+})
+baseline <- list(outcome="AFFECTED_BASELINE_VERIFIED",source_id="1",server="fixture",ledger="035",database_sha256=h,
+  settings_sha256=h,cohort_sha256=h,versions=as.list(silver_reconciliation_versions()))
+authority <- list(version="strava-routine-v1",source_id="1",server="fixture",account_scope="synthetic",baseline_sha256=h,
+  config_sha256=h,material_sha256=h,entry_sha256=h,initial_stream_policy="fixture",stream_review_key_sha256=h,provider_seconds=10L)
+child_handoff_read_json <- function(path) if (path=="/routine/authority.json") authority else baseline
+get_connection <- function(database) methods::new("OBC03Connection")
+load_config <- function() list()
+R
+  export FAIL_STAGE=real-old-admission
+  if database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+  failed="$(sed -n 's/^\[deploy-platform\] Failure evidence: //p' "$TMP/err" | tail -1)"
+  grep -Fxq 'stage=database planning' "$failed/failure.txt" || { cat "$failed/failure.txt" "$failed/old-admission.stderr" >&2; exit 1; }
+  grep -Fxq 'admission_command_exit_status=0' "$failed/failure.txt"
+  grep -Fxq 'admission_validation_exit_status=0' "$failed/failure.txt"
+  grep -Fq 'Acquired platform run lock: routine-release-admission' "$failed/old-admission.stderr"
+  jq -es --arg pin "$old_sha" 'length==1 and (.[0]|.outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$pin)' "$failed/old-admission.stdout" >/dev/null
+  assert_not_called database-apply
+  [[ ! -e "$TMP/mutated" && -d "$TMP/maintenance/hold" ]]
+  echo EXACT_OLD_R_ADMISSION_RECEIPT_VERIFIED_DATABASE_SIMULATED
+else
+  echo 'SKIP: real old R admission requires Rscript, DBI/jsonlite and the old Platform Git object'
+fi
+# A failed evidence destination must not destroy the only admission output.
+export FAIL_STAGE=receipt-contaminated TEST_EVIDENCE_FILE="$TMP/no-parent/deployment.txt"
+if database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+retained="$(sed -n 's/^.*failed candidate retained: //p' "$TMP/err" | tail -1)"
+[[ "$retained" == /tmp/cycling-release.* && -f "$retained/old-admission.stdout" ]]
+grep -Fxq '[1] TRUE' "$retained/old-admission.stdout"
+assert_not_called database-plan
+[[ ! -e "$TMP/mutated" && -d "$TMP/maintenance/hold" ]]
+rm -rf -- "$retained"
+unset TEST_EVIDENCE_FILE
+echo FAILED_EVIDENCE_DESTINATION_PRESERVES_CANDIDATE_VERIFIED
 export FAIL_STAGE=""
 database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err" || { cat "$TMP/err" >&2; exit 1; }
 grep -Fxq DATABASE_RELEASE_ACTIVATED_HOLD_RETAINED "$TMP/out"

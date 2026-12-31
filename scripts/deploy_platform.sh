@@ -35,6 +35,9 @@ old_revision="" old_image="" old_sha=""
 from_pinned=false
 candidate=""
 activation_tmp=""
+admission_role=not_run
+admission_command_status=not_run
+admission_validation_status=not_run
 routine=/srv/cycling/config/d7/routine
 override=/srv/cycling/config/d7/routine.compose.yml
 START_TIME="$(date '+%Y-%m-%dT%H:%M:%S%z')"
@@ -65,13 +68,46 @@ fail() {
   exit 1
 }
 
+retain_failure() {
+  local status="$1" destination file
+  [[ -n "$EVIDENCE_FILE" ]] || return 1
+  destination="$(mktemp -d "${EVIDENCE_FILE}.failed.XXXXXXXX")" || return 1
+  printf '[deploy-platform] Failure evidence: %s\n' "$destination" >&2
+  (
+    umask 077
+    printf 'format=cycling-deployment-failure-v1\nrecorded_at=%s\nstage=%s\ndeployment_exit_status=%s\nadmission_role=%s\nadmission_command_exit_status=%s\nadmission_validation_exit_status=%s\n' \
+      "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$CURRENT_STAGE" "$status" \
+      "$admission_role" "$admission_command_status" "$admission_validation_status"
+    printf 'infrastructure_revision=%s\ncandidate_revision=%s\ncandidate_image=%s\ncandidate_authority=%s\ncandidate_baseline=%s\nprevious_revision=%s\nprevious_image=%s\nprevious_authority=%s\nprevious_baseline=%s\nrecovery_package=%s\ntemporary_candidate=%s\n' \
+      "${infrastructure_commit:-unknown}" "${platform_commit:-unknown}" "${image_id:-unknown}" \
+      "${new_sha:-unknown}" "${baseline_sha:-unknown}" \
+      "$old_revision" "$old_image" "$old_sha" "${old_baseline:-unknown}" "${package_sha:-not_supplied}" "$candidate"
+  ) >"$destination/failure.txt" || return 1
+  chmod 0600 "$destination/failure.txt" || return 1
+  for file in old-admission.stdout old-admission.stderr old-admission-validation.stderr \
+    candidate-admission.stdout candidate-admission.stderr candidate-admission-validation.stderr \
+    activated-admission.stdout activated-admission.stderr activated-admission-validation.stderr plan.json; do
+    if [[ -n "$candidate" && -f "$candidate/$file" && ! -L "$candidate/$file" ]]; then
+      cp -- "$candidate/$file" "$destination/$file" && chmod 0600 "$destination/$file" || return 1
+    fi
+  done
+}
+
 cleanup() {
   local status=$?
+  local remove_candidate=true
+  if (( status != 0 )) && ! retain_failure "$status"; then
+    remove_candidate=false
+    printf '[deploy-platform] Failure evidence could not be retained; failed candidate retained: %s\n' "${candidate:-not_created}" >&2
+  fi
   if [[ -n "$activation_tmp" ]]; then
     printf '[deploy-platform] Inspect the unpromoted candidate path: %s\n' "$activation_tmp" >&2
   fi
-  if [[ -n "$candidate" ]]; then
-    rm -f -- "$candidate/authority.json" "$candidate/baseline.json" "$candidate/admission.json" "$candidate/plan.json"
+  if [[ -n "$candidate" && "$remove_candidate" == true ]]; then
+    rm -f -- "$candidate/authority.json" "$candidate/baseline.json" "$candidate/admission.json" "$candidate/plan.json" \
+      "$candidate/old-admission.stdout" "$candidate/old-admission.stderr" "$candidate/old-admission-validation.stderr" \
+      "$candidate/candidate-admission.stdout" "$candidate/candidate-admission.stderr" "$candidate/candidate-admission-validation.stderr" \
+      "$candidate/activated-admission.stdout" "$candidate/activated-admission.stderr" "$candidate/activated-admission-validation.stderr"
     rmdir "$candidate" || true
   fi
   if [[ "$LOCK_ACQUIRED" == true ]]; then
@@ -290,8 +326,9 @@ if [[ "$MODE" != bootstrap ]]; then
   }
   extra=()
   if [[ "$MODE" == database ]]; then
-    CURRENT_STAGE="matched recovery and database plan"
+    CURRENT_STAGE="matched recovery verification"
     python3 -EBs "$SCRIPT_DIR/local_recovery_capture.py" verify "$recovery"
+    CURRENT_STAGE="matched recovery identity validation"
     [[ "$(sha256sum "$recovery/package.json" | cut -d' ' -f1)" == "$package_sha" ]] || fail 'Recovery package pin mismatch.'
     hold_since="$(stat -c %Y /srv/cycling/maintenance/hold)"
     jq -e --argjson hold "$hold_since" '(.created_at_utc | fromdateiso8601) >= $hold' "$recovery/state.json" >/dev/null ||
@@ -303,6 +340,9 @@ if [[ "$MODE" != bootstrap ]]; then
       .source.host=="cycling-prod" and .source.synthetic==false and
       (.source.container+" "+.source.database_image)==$db and .source.database_process_epoch==$epoch' \
       "$recovery/acquisition.json" >/dev/null || fail 'Recovery does not match the active release and database.'
+    CURRENT_STAGE="old-release admission command"
+    admission_role=old
+    admission_command_status=0
     if [[ "$from_pinned" == true ]]; then
       # The original pinned release predates admit-only. Run its own readers,
       # never the scheduled command, with the same checked admission and lock.
@@ -324,24 +364,35 @@ if [[ "$MODE" != bootstrap ]]; then
         invisible(DBI::dbExecute(con,"SET SESSION TRANSACTION READ ONLY"))
         acquire_platform_run_lock(con,"routine-release-admission")
         silver_reconciliation_gate(con,a$source_id)
-        revision_with_transaction(con,{
+        invisible(revision_with_transaction(con,{
           q <- canonical_sql(con)$q
           stopifnot(q("SELECT @@tx_read_only ro")$ro[[1L]]==1L,
             !nrow(q("SELECT 1 FROM cycling_platform_admin.pipeline_run WHERE run_status=\x27RUNNING\x27 LIMIT 1")))
           strava_routine_admit(con,a,b,load_config())
-        })
+        }))
         release_platform_run_lock(con,"routine-release-admission")
         DBI::dbDisconnect(con)
         cat(rawToChar(history_json(list(outcome="ROUTINE_RELEASE_ADMITTED",authority_sha256=pin))))
-      ' "$old_sha" >"$candidate/admission.json"
+      ' "$old_sha" >"$candidate/old-admission.stdout" 2>"$candidate/old-admission.stderr" || admission_command_status=$?
     else
-      D7_PLATFORM_IMAGE="$old_image" run_candidate cycling-platform --vanilla "$entry" "$old_sha" admit-only >"$candidate/admission.json"
+      D7_PLATFORM_IMAGE="$old_image" run_candidate cycling-platform --vanilla "$entry" "$old_sha" admit-only \
+        >"$candidate/old-admission.stdout" 2>"$candidate/old-admission.stderr" || admission_command_status=$?
     fi
-    jq -e --arg sha "$old_sha" '.outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$sha' "$candidate/admission.json" >/dev/null
+    cat "$candidate/old-admission.stderr" >&2
+    (( admission_command_status == 0 )) || exit "$admission_command_status"
+    CURRENT_STAGE="old-release admission receipt validation"
+    admission_validation_status=0
+    jq -es --arg sha "$old_sha" 'length==1 and (.[0] | type=="object" and .outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$sha)' \
+      "$candidate/old-admission.stdout" >/dev/null 2>"$candidate/old-admission-validation.stderr" || admission_validation_status=$?
+    cat "$candidate/old-admission-validation.stderr" >&2
+    (( admission_validation_status == 0 )) || exit "$admission_validation_status"
+    CURRENT_STAGE="database planning"
     run_candidate cycling-platform --vanilla "$entry" "$old_sha" database-plan "$product_mode" >"$candidate/plan.json"
+    CURRENT_STAGE="database plan receipt validation"
     jq -e '.outcome=="DATABASE_RELEASE_PLANNED"' "$candidate/plan.json" >/dev/null
     log "Recovery $package_sha; candidate $platform_commit $image_id"
     log "$(cat "$candidate/plan.json")"
+    CURRENT_STAGE="database write authorisation"
     read -r -p 'Confirm continuous exclusion, independent custody (including Stage and credentials), and reviewed change. Enter recovery SHA-256 to authorise database writes: ' confirmed </dev/tty
     [[ "$confirmed" == "$package_sha" ]] || fail 'Database mutation not authorised.'
     check_exclusion
@@ -358,19 +409,33 @@ if [[ "$MODE" != bootstrap ]]; then
     extra=("$(sha256sum "$candidate/baseline.json" | cut -d' ' -f1)")
   fi
   baseline_sha="$(sha256sum "$candidate/baseline.json" | cut -d' ' -f1)"
+  CURRENT_STAGE="candidate authority preparation"
   run_candidate cycling-platform --vanilla "$entry" "$old_sha" prepare-release "$platform_commit" "$image_id" ${extra[@]+"${extra[@]}"} >"$candidate/authority.json"
+  CURRENT_STAGE="candidate authority validation"
   jq -e --arg rev "$platform_commit" --arg image "$image_id" --arg baseline "$baseline_sha" \
     '.revision==$rev and .image_id==$image and .baseline_sha256==$baseline' "$candidate/authority.json" >/dev/null
   # Only release fields may change; account, policy, budgets and seed survive.
   jq -es 'map(del(.revision,.image_id,.entry_sha256,.material_sha256,.config_sha256,.baseline_sha256)) | .[0]==.[1]' \
     "$routine/authority.json" "$candidate/authority.json" >/dev/null || fail 'Non-release authority changed.'
   new_sha="$(sha256sum "$candidate/authority.json" | cut -d' ' -f1)"
-  run_candidate -v "$candidate:/routine:ro" cycling-platform --vanilla "$entry" "$new_sha" admit-only >"$candidate/admission.json"
-  jq -e --arg sha "$new_sha" --arg rev "$platform_commit" --arg image "$image_id" --arg baseline "$baseline_sha" \
-    '.outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$sha and .revision==$rev and .image_id==$image and .baseline_sha256==$baseline' \
-    "$candidate/admission.json" >/dev/null || fail 'Candidate admission not confirmed.'
+  CURRENT_STAGE="candidate admission command"
+  admission_role=candidate
+  admission_command_status=0
+  admission_validation_status=not_run
+  run_candidate -v "$candidate:/routine:ro" cycling-platform --vanilla "$entry" "$new_sha" admit-only \
+    >"$candidate/candidate-admission.stdout" 2>"$candidate/candidate-admission.stderr" || admission_command_status=$?
+  cat "$candidate/candidate-admission.stderr" >&2
+  (( admission_command_status == 0 )) || exit "$admission_command_status"
+  CURRENT_STAGE="candidate admission receipt validation"
+  admission_validation_status=0
+  jq -es --arg sha "$new_sha" --arg rev "$platform_commit" --arg image "$image_id" --arg baseline "$baseline_sha" \
+    'length==1 and (.[0] | type=="object" and .outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$sha and .revision==$rev and .image_id==$image and .baseline_sha256==$baseline)' \
+    "$candidate/candidate-admission.stdout" >/dev/null 2>"$candidate/candidate-admission-validation.stderr" || admission_validation_status=$?
+  cat "$candidate/candidate-admission-validation.stderr" >&2
+  (( admission_validation_status == 0 )) || exit "$admission_validation_status"
   log "Candidate release: $platform_commit $image_id $new_sha baseline=$baseline_sha"
   jq -c '{entry_sha256,material_sha256,config_sha256}' "$candidate/authority.json"
+  CURRENT_STAGE="activation authorisation"
   read -r -p 'Confirm compatibility and enter the reviewed candidate authority SHA-256: ' confirmed </dev/tty
   [[ "$confirmed" == "$new_sha" ]] || fail 'Activation not approved.'
   check_exclusion
@@ -397,11 +462,25 @@ if [[ "$MODE" != bootstrap ]]; then
   [[ "$(sha256sum "$routine/authority.json" | cut -d' ' -f1)" == "$new_sha" ]] || fail 'Active release uncertain; inspect before retry.'
   evidence="deployment_status: ready revision=$platform_commit image=$image_id authority=$new_sha baseline=$baseline_sha previous_revision=$old_revision previous_image=$old_image previous_authority=$old_sha previous_baseline=$old_baseline"
   if [[ "$MODE" == database ]]; then
-    run_candidate cycling-platform --vanilla "$entry" "$new_sha" admit-only |
-      jq -e --arg sha "$new_sha" '.outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$sha' >/dev/null
+    CURRENT_STAGE="activated admission command"
+    admission_role=activated
+    admission_command_status=0
+    admission_validation_status=not_run
+    run_candidate cycling-platform --vanilla "$entry" "$new_sha" admit-only \
+      >"$candidate/activated-admission.stdout" 2>"$candidate/activated-admission.stderr" || admission_command_status=$?
+    cat "$candidate/activated-admission.stderr" >&2
+    (( admission_command_status == 0 )) || exit "$admission_command_status"
+    CURRENT_STAGE="activated admission receipt validation"
+    admission_validation_status=0
+    jq -es --arg sha "$new_sha" 'length==1 and (.[0] | type=="object" and .outcome=="ROUTINE_RELEASE_ADMITTED" and .authority_sha256==$sha)' \
+      "$candidate/activated-admission.stdout" >/dev/null 2>"$candidate/activated-admission-validation.stderr" || admission_validation_status=$?
+    cat "$candidate/activated-admission-validation.stderr" >&2
+    (( admission_validation_status == 0 )) || exit "$admission_validation_status"
+    CURRENT_STAGE="post-activation exclusion verification"
     check_exclusion
     evidence="$evidence recovery=$package_sha mode=$product_mode"
   fi
+  CURRENT_STAGE="successful deployment evidence"
   log "$evidence"
   if [[ -n "$EVIDENCE_FILE" ]]; then printf '%s\n' "$evidence" >>"$EVIDENCE_FILE"; fi
   if [[ "$MODE" == database ]]; then
