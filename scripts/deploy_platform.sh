@@ -316,7 +316,7 @@ if [[ "$MODE" != bootstrap ]]; then
   export D7_PLATFORM_IMAGE="$image_id"
   candidate="$(mktemp -d /tmp/cycling-release.XXXXXXXX)"
   old_baseline="$(sha256sum "$routine/baseline.json" | cut -d' ' -f1)"
-  cp "$routine/baseline.json" "$candidate/baseline.json"
+  install -m 0600 "$routine/baseline.json" "$candidate/baseline.json"
   entry=run_daily_platform.R
   run_candidate() {
     "$COMPOSE_WRAPPER" -f "$override" run --rm --no-deps --pull never -T \

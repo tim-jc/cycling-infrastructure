@@ -277,6 +277,9 @@ mkdir -p "$dir" "$TMP/maintenance"
 touch "$TMP/d7/routine.compose.yml"
 printf '%s\n' baseline >"$dir/baseline.json"
 cp "$dir/baseline.json" "$TMP/before-baseline"
+# Real permissions must exercise truncation as the operator, never root.
+[[ "$(id -u)" != 0 ]] || { echo "Run deployment permission tests as non-root." >&2; exit 1; }
+chmod 0444 "$dir/baseline.json"
 baseline="$(shasum -a 256 "$dir/baseline.json" | cut -d' ' -f1)"
 old_rev="$(printf 'a%.0s' {1..40})"
 old_image="sha256:$(printf 'd%.0s' {1..64})"
@@ -372,6 +375,7 @@ database_deploy >"$TMP/out" 2>"$TMP/err" || { cat "$TMP/err" >&2; exit 1; }
 grep -Fxq DATABASE_RELEASE_ACTIVATED_HOLD_RETAINED "$TMP/out"
 cmp "$dir/authority.json" "$TMP/candidate.json"
 [[ "$(shasum -a 256 "$dir/baseline.json" | cut -d' ' -f1)" == "$new_baseline" && -d "$TMP/maintenance/hold" ]]
+[[ ! -w "$dir/baseline.json" && ! -w "$dir/authority.json" ]]
 echo DATABASE_RELEASE_ACTIVATION_AND_FAILURE_HOLD_VERIFIED
 
 # First database-changing deployment from the original pinned authority.
@@ -381,6 +385,7 @@ cp "$TMP/before-baseline" "$dir/baseline.json"
 jq -cj 'del(.revision,.image_id)' "$TMP/previous" >"$dir/authority.json"
 test "$(shasum -a 256 "$dir/authority.json" | cut -d' ' -f1)" = "$old_sha"
 cp "$dir/authority.json" "$TMP/pinned-before"
+chmod 0444 "$dir/baseline.json" "$dir/authority.json"
 jq -cj --arg rev "$old_rev" --arg image "$old_image" '.application={revision:$rev,image_id:$image}' \
   "$TMP/package/acquisition.json" >"$TMP/old-acquisition.json"
 mv "$TMP/old-acquisition.json" "$TMP/package/acquisition.json"
