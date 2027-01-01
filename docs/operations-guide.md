@@ -150,7 +150,11 @@ pinned, ephemeral Cloudflare publisher container. It preserves the exact
 render or publication status even if failure notification also fails. Success
 notification is best effort, uses only `CYCLING_ANALYTICS_NTFY_TOPIC`, and
 reports `Dashboard published` with the physical execution host plus the
-application's rendered, YTD, latest-ride and next-refresh context. The
+application's rendered time, YTD and latest-ride context. Both normal and
+fallback success messages state “Updates follow successful Platform cycling publication.”
+The scheduled Platform routine invokes Analytics only after verified cycling
+publication, including the recognised degraded Google Health outcome when
+cycling data is ready. The
 notification click target is the public Cloudflare Pages dashboard.
 
 `NTFY_TOPIC` remains exclusively owned by cycling-platform. If

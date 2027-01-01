@@ -25,7 +25,7 @@ set -euo pipefail
 printf 'compose %s\n' "$*" >>"$CALLS"
 [[ -d "$DAILY_LOCK_DIR" && "$*" == 'run --rm --no-deps '* ]]
 context_dir=""
-context_target=""; next_refresh=""
+context_target=""
 while (($#)); do
   case "$1" in
     --volume)
@@ -36,7 +36,6 @@ while (($#)); do
       shift 2 ;;
     --env)
       [[ "$2" == DASHBOARD_NOTIFICATION_CONTEXT_FILE=* ]] && context_target="$2"
-      [[ "$2" == CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=* ]] && next_refresh="${2#*=}"
       shift 2
       ;;
     *) shift ;;
@@ -50,11 +49,11 @@ fi
 if [[ "${MOCK_COMPOSE_STATUS:-0}" == 0 ]]; then
   if [[ "${MOCK_WRITE_CONTEXT:-yes}" == yes ]]; then
     [[ "$context_target" == 'DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt' ]]
-    printf '%s\n' 'Rendered: 27 Aug 12:00' 'YTD: 100 mi | 2 tons | 8 hr' 'Latest ride: 20 mi on 26 Aug' "Next refresh: $next_refresh" >"$context_dir/context.txt"
-    mkdir -p "$(dirname "$MOCK_OUTPUT_FILE")/index_files"
-    printf '%s\n' 'dependency' >"$(dirname "$MOCK_OUTPUT_FILE")/index_files/app.js"
+    printf '%s\n' 'Rendered: 27 Aug 12:00' 'YTD: 100 mi | 2 tons | 8 hr' 'Latest ride: 20 mi on 26 Aug' 'Updates follow successful Platform cycling publication.' >"$context_dir/context.txt"
   fi
   if [[ "${MOCK_WRITE_OUTPUT:-yes}" == yes ]]; then
+    mkdir -p "$(dirname "$MOCK_OUTPUT_FILE")/index_files"
+    printf '%s\n' 'dependency' >"$(dirname "$MOCK_OUTPUT_FILE")/index_files/app.js"
     printf '%s\n' '<html>fresh dashboard</html>' >"$MOCK_OUTPUT_FILE"
     touch -t 203001010000 "$MOCK_OUTPUT_FILE"
   fi
@@ -85,7 +84,6 @@ MOCK
 
 cat >"$TMP/bin/date" <<'MOCK'
 #!/usr/bin/env bash
-[[ "${1:-}" == '+%H%M' ]] && { printf '%s\n' '1200'; exit 0; }
 printf '%s\n' '2026-08-27T12:00:00+01:00'
 MOCK
 
@@ -123,7 +121,6 @@ invoke_wrapper() {
   ANALYTICS_OUTPUT_DIR="$TMP/output" \
   ANALYTICS_PUBLISHER="$TMP/bin/publisher" \
   COMPOSE_PROJECT_NAME=fixture \
-  ANALYTICS_SCRIPT="/home/tim/cycling-infrastructure/scripts/run_daily_platform.sh" \
   "$ROOT/scripts/run_analytics_refresh.sh" "$@"
 }
 
@@ -145,7 +142,7 @@ MOCK_COMPOSE_STATUS=0 invoke_wrapper
 status=$?
 [[ "$status" == 0 ]]
 assert_runtime_clean
-grep -q '^compose run --rm --no-deps --volume .*:/run/cycling-analytics-notification:rw --volume .*:/app/output:rw --env DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt --env CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=not scheduled cycling-analytics$' "$CALLS"
+grep -q '^compose run --rm --no-deps --volume .*:/run/cycling-analytics-notification:rw --volume .*:/app/output:rw --env DASHBOARD_NOTIFICATION_CONTEXT_FILE=/run/cycling-analytics-notification/context.txt cycling-analytics$' "$CALLS"
 grep -q 'analytics container output' "$TMP/logs/analytics_refresh.log"
 grep -q 'START =====' "$TMP/logs/analytics_refresh.log"
 grep -q 'END status=0' "$TMP/logs/analytics_refresh.log"
@@ -154,20 +151,21 @@ grep -q '^publisher --from-refresh$' "$CALLS"
 grep -q '^Host: cycling-prod$' "$MOCK_NOTIFICATION_BODY"
 grep -q '^YTD: 100 mi | 2 tons | 8 hr$' "$MOCK_NOTIFICATION_BODY"
 grep -q '^Latest ride: 20 mi on 26 Aug$' "$MOCK_NOTIFICATION_BODY"
-grep -q '^Next refresh: not scheduled$' "$MOCK_NOTIFICATION_BODY"
+grep -Fxq 'Updates follow successful Platform cycling publication.' "$MOCK_NOTIFICATION_BODY"
 grep -q 'Title: Dashboard published' "$MOCK_NOTIFICATION_ARGS"
 grep -Fq 'Click: https://cycling.pastthegrid.uk' "$MOCK_NOTIFICATION_ARGS"
 grep -q 'https://notify.invalid/analytics-topic' "$MOCK_NOTIFICATION_ARGS"
 if grep -Eq 'platform-topic-must-not-be-used' "$MOCK_NOTIFICATION_ARGS" "$MOCK_NOTIFICATION_BODY"; then echo 'analytics notification used platform topic' >&2; exit 1; fi
 # Missing analytics configuration never falls back to the platform topic.
 
-# The exact installed cron line enables an infrastructure-supplied next-run value.
-printf '%s\n' '0 2,20 * * * COMPOSE_PROJECT_NAME=fixture COMPOSE_WRAPPER=/srv/cycling/config/d7/analytics-compose-no-deps.sh /bin/bash /home/tim/cycling-infrastructure/scripts/run_daily_platform.sh >> /srv/cycling/logs/platform/d7-scheduled.log 2>&1' >"$CRONTAB_STATE"
+# Neither a missing nor a differently formatted crontab should be consulted.
+printf '%s\n' '0  2,20 * * * run_daily_platform.sh' >"$CRONTAB_STATE"
 reset_case
-MOCK_COMPOSE_STATUS=0 invoke_wrapper
-grep -q 'CYCLING_ANALYTICS_NEXT_REFRESH_TEXT=after 20:00 cycling publication' "$CALLS"
-grep -q '^Next refresh: after 20:00 cycling publication$' "$MOCK_NOTIFICATION_BODY"
-: >"$CRONTAB_STATE"
+MOCK_WRITE_CONTEXT=no invoke_wrapper
+grep -Fxq 'Updates follow successful Platform cycling publication.' "$MOCK_NOTIFICATION_BODY"
+grep -Fxq 'Rendered: 2026-08-27T12:00:00+01:00' "$MOCK_NOTIFICATION_BODY"
+grep -Fxq 'Host: cycling-prod' "$MOCK_NOTIFICATION_BODY"
+if grep -Eq 'Next refresh:|CYCLING_ANALYTICS_NEXT_REFRESH_TEXT|^crontab ' "$CALLS" "$MOCK_NOTIFICATION_BODY"; then exit 1; fi
 
 # Notification remains best effort and does not change render status.
 printf '%s\n' 'NTFY_TOPIC=platform-topic-must-not-be-used' 'NTFY_BASE_URL=https://notify.invalid' >"$TMP/compose/.env"
