@@ -9,7 +9,7 @@ mkdir "$tmp/bin"
 export PATH="$tmp/bin:$PATH"
 cp "$root/scripts/"{platform_maintenance,run_daily_platform,notify_platform_outer_failure}.sh "$tmp"
 export NTFY_TOPIC=fixture CURL_BIN="$tmp/notify"
-printf '%s\n' '#!/bin/bash' 'cat >>"$FIXTURE/alerts"' >"$CURL_BIN"
+printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" >>"$FIXTURE/alerts"' 'cat >>"$FIXTURE/alerts"' >"$CURL_BIN"
 chmod 700 "$CURL_BIN"
 printf '%s\n' '#!/bin/bash' '[[ "$*" == --from-daily && /dev/fd/9 -ef /tmp/cycling-platform-daily.lock ]] || exit 75' 'echo analytics >>"$FIXTURE/calls"' '[[ "$CASE" != analytics_failed ]]' >"$tmp/run_analytics_refresh.sh"
 cat >"$tmp/compose.sh" <<'MOCK'
@@ -112,12 +112,24 @@ for CASE in missing stale ambiguous failed failed_marker no_receipt partial_mism
     [[ "$(cat "$tmp/calls")" == analytics ]]
   fi
 done
+grep -q 'Status: publication_withheld_or_owner_hold' "$tmp/alerts"
 for CASE in partial analytics_failed; do
+  : >"$tmp/alerts"
   rm "$tmp/calls"
   rc=0
   bash "$tmp/run_daily_platform.sh" || rc=$?
   [[ "$(cat "$tmp/calls")" == analytics ]]
-  if [[ "$CASE" == partial ]]; then [[ "$rc" == 2 ]]; else [[ "$rc" == 1 ]]; fi
+  if [[ "$CASE" == partial ]]; then
+    [[ "$rc" == 2 ]]
+    grep -Fxq 'Title: Google Health failed; cycling publication verified.' "$tmp/alerts"
+    grep -Fxq 'Context: Google Health failed; cycling publication verified.' "$tmp/alerts"
+    ! grep -q 'publication not verified' "$tmp/alerts" || exit 1
+  else
+    [[ "$rc" == 1 && ! -s "$tmp/alerts" ]]
+  fi
 done
 echo D7_ROUTINE_PUBLICATION_SHELL_BOUNDARY_VERIFIED
-grep -q 'Status: publication_withheld_or_owner_hold' "$tmp/alerts"
+source "$tmp/notify_platform_outer_failure.sh"
+send_platform_outer_failure_notification 2 strava_revision_routine publication_withheld_or_owner_hold
+grep -Fxq 'Title: cycling-platform outer failure' "$tmp/alerts"
+grep -q 'Context: Routine publication not verified.' "$tmp/alerts"

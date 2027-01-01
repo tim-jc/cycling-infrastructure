@@ -28,7 +28,12 @@ send_platform_outer_failure_notification() {
   local env_file="${COMPOSE_ENV_FILE:-${COMPOSE_DIR:-.}/.env}"
   local topic="${NTFY_TOPIC:-}"
   local base_url="${NTFY_BASE_URL:-}"
-  local host body
+  local host body title="cycling-platform outer failure"
+  local context="Routine publication not verified. Check the maintenance hold, current invocation and durable status."
+  if [[ "${3:-}" == google_health_failed_cycling_published ]]; then
+    title="Google Health failed; cycling publication verified."
+    context="$title"
+  fi
 
   [[ -n "$topic" ]] || topic="$(read_compose_env_value NTFY_TOPIC "$env_file")"
   [[ -n "$base_url" ]] || base_url="$(read_compose_env_value NTFY_BASE_URL "$env_file")"
@@ -46,7 +51,7 @@ Status: ${3:-FAILED}
 Exit status: $exit_status
 Timestamp: $(${DATE_BIN:-date} -Is)
 
-Context: Routine publication not verified. Check the maintenance hold, current invocation and durable status.
+Context: $context
 Details: inspect d7-scheduled.log and the exact d7-routine receipt."
 
   printf '%s\n' "$body" | "${CURL_BIN:-curl}" \
@@ -54,7 +59,7 @@ Details: inspect d7-scheduled.log and the exact d7-routine receipt."
     --silent \
     --show-error \
     --max-time 15 \
-    --header "Title: cycling-platform outer failure" \
+    --header "Title: $title" \
     --header "Priority: high" \
     --header "Tags: warning" \
     --data-binary @- \
