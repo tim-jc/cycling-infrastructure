@@ -220,20 +220,26 @@ Use the clean Git checkouts on cycling-prod as tim. Confirm the intended revisio
 )
 ```
 
-The default ref is freshly fetched `origin/main`; use `--ref FULL_COMMIT` for a reviewed explicit revision. Check the printed candidate revision, immutable image, entry/config/material hashes and unchanged baseline. Enter the exact proposed authority digest only after approving the compatible release. Require `ROUTINE_RELEASE_ACTIVATED`. The script does not run ingestion, rewrite cron or replace the baseline.
+The default ref is freshly fetched `origin/main`; use `--ref FULL_COMMIT` for a reviewed explicit revision. Check the printed candidate revision, immutable image, entry/config/material hashes and unchanged baseline. Type `ACTIVATE` only after reviewing and approving that complete candidate release; do not transcribe a Git revision or authority digest into the confirmation prompt. The script still verifies the full authority, image, revision and baseline bindings automatically. Require `ROUTINE_RELEASE_ACTIVATED`. The script does not run ingestion, rewrite cron or replace the baseline.
 
-A failed build or admission leaves the active authority intact, even if the checkout and base image changed. After an activation error, inspect the installed digest before doing anything else. Do not blindly retry or retag an image. Rollback requires a compatible ledger, runtime, product versions and durable state; an old image alone is insufficient. Confirm the first new routine receipt and matching durable SUCCESS, then the dependent Analytics publication.
+Before building, deployment retains the exact active ARM64 runtime under `cycling-platform:retained-<active-authority-sha256>` and verifies that both the immutable ID and retention tag resolve to it. A conflicting tag or retention failure stops before the build. Retention is rechecked after building, before activation, on failure and before successful completion. Cancelling activation leaves both the installed authority and its executable runtime intact, even if the checkout and shared `:dev` image changed. Retention tags are not automatically removed; do not prune them while the corresponding release is needed. This protects against deployment tag replacement, not separately authorised image deletion or daemon/storage loss; independent image custody is still required. After an activation error, inspect the installed digest before doing anything else. Do not blindly retry or retag an image. Rollback requires a compatible ledger, runtime, product versions and durable state; an old image alone is insufficient. Confirm the first new routine receipt and matching durable SUCCESS, then the dependent Analytics publication.
 
-With `--evidence-file`, failures retain a separate private `FILE.failed.XXXXXXXX/`
-beside the requested successful evidence file. `failure.txt` records the precise
+Without `--evidence-file`, deployment automatically creates an owner-only
+`logs/deployment.XXXXXXXX/` directory and a 0600 `deployment.txt`, printing its
+path before deployment work. Ordinary invocations therefore retain both success
+and failure evidence without additional arguments. `--evidence-file FILE` still
+selects an explicit destination. Failures retain a separate private
+`FILE.failed.XXXXXXXX/` beside the successful evidence file. `failure.txt` records the precise
 stage, deployment exit, last admission command/validation statuses and available
 release/recovery pins. Reviewed old, candidate and activated admission stdout,
 stderr and validation diagnostics are retained when present, before temporary
 cleanup, together with the reviewed migration plan when available.
 Files are 0600 in a 0700 directory; no environment, credential files or
 population baselines are copied. The successful evidence format is unchanged.
-If retention fails or no destination was supplied, the failed temporary candidate
-is retained and its path reported. Preserve that evidence and resolve the failed
+An omitted destination selects the private default; it is not reported as a
+retention failure. An actual write failure reports the destination and retains
+the temporary candidate. Errors before destination initialisation explicitly
+report that state instead. In each fallback the candidate path is reported. Preserve that evidence and resolve the failed
 stage under maintenance; never discard unexpected stdout to manufacture a receipt.
 
 For ordinary runs, the wrapper accepts a fresh verified cycling marker with
@@ -418,7 +424,7 @@ Use this on cycling-prod with an admitted routine and a reviewed Git revision. T
 
 Select **INITIAL** for the combined release. The original image predates `admit-only`; deployment verifies its `scripts/operations/run_strava_routine.R` hash inside that image, not in the new checkout. The candidate binds `run_daily_platform.R`. Verify the matched package before mutation.
 
-Review the exact pending migration suffix (036 only for this release) and recovery pin before authorising writes. Review the resulting ledger, cohort, baseline and candidate before entering the new authority digest. Require `DATABASE_RELEASE_ACTIVATED_HOLD_RETAINED` and matching installed pins. The baseline is installed first if changed; the protected authority is the final atomic rename. The hold protects the interval between them.
+Review the exact pending migration suffix (036 only for this release) and the independently supplied recovery pin, then type `APPLY` to authorise writes. Review the resulting ledger, cohort, baseline and complete candidate release, then type `ACTIVATE` to authorise installation. Recovery and authority hashes remain fully verified; neither confirmation requires transcribing a SHA. Independent custody pins supplied as command inputs remain required. Require `DATABASE_RELEASE_ACTIVATED_HOLD_RETAINED` and matching installed pins. The baseline is installed first if changed; the protected authority is the final atomic rename. The hold protects the interval between them.
 
 3. **Separate owner decision.** On failure preserve the hold, package, deployment log and both release records. Inspect the ledger, schema, Reference and product receipts and installed hashes before any retry. DDL can commit partially. Never downgrade automatically or assume the previous image works on a new ledger. If forward repair is unsafe, recover the matched point with the corresponding Stage, configuration and credentials and verify admission against the actual target.
 

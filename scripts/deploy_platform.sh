@@ -35,6 +35,8 @@ old_revision="" old_image="" old_sha=""
 from_pinned=false
 candidate=""
 activation_tmp=""
+runtime_retained=false
+retention_ref=""
 admission_role=not_run
 admission_command_status=not_run
 admission_validation_status=not_run
@@ -68,6 +70,26 @@ fail() {
   exit 1
 }
 
+verify_retained_runtime() {
+  local identity
+  identity="$("$DOCKER_BIN" image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$old_image")" || return 1
+  [[ "$identity" == "$old_image linux/arm64" ]] || return 1
+  identity="$("$DOCKER_BIN" image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$retention_ref")" || return 1
+  [[ "$identity" == "$old_image linux/arm64" ]]
+}
+
+retain_active_runtime() {
+  local existing
+  retention_ref="cycling-platform:retained-$old_sha"
+  existing="$("$DOCKER_BIN" image ls --filter "reference=$retention_ref" --format '{{.ID}}')" || return 1
+  if [[ -z "$existing" ]]; then
+    "$DOCKER_BIN" image tag "$old_image" "$retention_ref" || return 1
+  fi
+  verify_retained_runtime || return 1
+  runtime_retained=true
+  log "Retained active runtime: $old_image as $retention_ref"
+}
+
 retain_failure() {
   local status="$1" destination file
   [[ -n "$EVIDENCE_FILE" ]] || return 1
@@ -96,9 +118,17 @@ retain_failure() {
 cleanup() {
   local status=$?
   local remove_candidate=true
-  if (( status != 0 )) && ! retain_failure "$status"; then
-    remove_candidate=false
-    printf '[deploy-platform] Failure evidence could not be retained; failed candidate retained: %s\n' "${candidate:-not_created}" >&2
+  if (( status != 0 )) && [[ "$runtime_retained" == true ]] && ! verify_retained_runtime; then
+    printf '[deploy-platform] ERROR: retained previous runtime unavailable; preserve exclusion and inspect before any further action.\n' >&2
+  fi
+  if (( status != 0 )); then
+    if [[ -z "$EVIDENCE_FILE" ]]; then
+      remove_candidate=false
+      printf '[deploy-platform] Evidence destination not initialised; failed candidate retained: %s\n' "${candidate:-not_created}" >&2
+    elif ! retain_failure "$status"; then
+      remove_candidate=false
+      printf '[deploy-platform] Failure evidence retention failed for %s; failed candidate retained: %s\n' "$EVIDENCE_FILE" "${candidate:-not_created}" >&2
+    fi
   fi
   if [[ -n "$activation_tmp" ]]; then
     printf '[deploy-platform] Inspect the unpromoted candidate path: %s\n' "$activation_tmp" >&2
@@ -180,6 +210,16 @@ while (( $# )); do
       ;;
   esac
 done
+
+if [[ -z "$EVIDENCE_FILE" ]]; then
+  CURRENT_STAGE="default evidence preparation"
+  mkdir -p "$INFRASTRUCTURE_DIR/logs" || fail 'Default evidence directory creation failed.'
+  evidence_directory="$(umask 077; mktemp -d "$INFRASTRUCTURE_DIR/logs/deployment.XXXXXXXX")" ||
+    fail 'Default private evidence destination creation failed.'
+  EVIDENCE_FILE="$evidence_directory/deployment.txt"
+  (umask 077; : >"$EVIDENCE_FILE") || fail 'Default evidence file creation failed.'
+  printf '[deploy-platform] Default deployment evidence: %s\n' "$EVIDENCE_FILE" >&2
+fi
 
 mkdir -p "$(dirname "$DEPLOY_LOG")"
 : >>"$DEPLOY_LOG"
@@ -281,9 +321,17 @@ actual_commit="$("$GIT_BIN" -C "$PLATFORM_DIR" rev-parse HEAD)"
 [[ "$actual_commit" == "$platform_commit" ]] || fail 'Checked-out revision does not match the resolved commit.'
 log "Platform commit: $actual_commit"
 
+if [[ "$MODE" != bootstrap ]]; then
+  CURRENT_STAGE="active runtime retention"
+  retain_active_runtime || fail 'Could not retain the active immutable runtime; image build refused.'
+fi
+
 CURRENT_STAGE="image build"
 log 'Building cycling-platform image.'
 "$COMPOSE_WRAPPER" build cycling-platform
+if [[ "$runtime_retained" == true ]]; then
+  verify_retained_runtime || fail 'Previous runtime retention failed after build; activation refused.'
+fi
 image_ref="$("$COMPOSE_WRAPPER" config --images | awk '/^cycling-platform:/ { print; exit }')"
 [[ -n "$image_ref" ]] || fail 'Configured cycling-platform image reference could not be determined.'
 image_id="$("$DOCKER_BIN" image inspect --format '{{.Id}}' "$image_ref" 2>/dev/null || true)"
@@ -393,8 +441,8 @@ if [[ "$MODE" != bootstrap ]]; then
     log "Recovery $package_sha; candidate $platform_commit $image_id"
     log "$(cat "$candidate/plan.json")"
     CURRENT_STAGE="database write authorisation"
-    read -r -p 'Confirm continuous exclusion, independent custody (including Stage and credentials), and reviewed change. Enter recovery SHA-256 to authorise database writes: ' confirmed </dev/tty
-    [[ "$confirmed" == "$package_sha" ]] || fail 'Database mutation not authorised.'
+    read -r -p 'Confirm continuous exclusion, independent custody (including Stage and credentials), and reviewed change. Type APPLY to authorise database writes: ' confirmed </dev/tty
+    [[ "$confirmed" == APPLY ]] || fail 'Database mutation not authorised.'
     check_exclusion
     [[ "$(stat -c %Y /srv/cycling/maintenance/hold)" == "$hold_since" ]] || fail 'Maintenance hold changed.'
     [[ "$(sha256sum "$routine/authority.json" | cut -d' ' -f1)" == "$old_sha" ]] || fail 'Authority changed.'
@@ -436,8 +484,9 @@ if [[ "$MODE" != bootstrap ]]; then
   log "Candidate release: $platform_commit $image_id $new_sha baseline=$baseline_sha"
   jq -c '{entry_sha256,material_sha256,config_sha256}' "$candidate/authority.json"
   CURRENT_STAGE="activation authorisation"
-  read -r -p 'Confirm compatibility and enter the reviewed candidate authority SHA-256: ' confirmed </dev/tty
-  [[ "$confirmed" == "$new_sha" ]] || fail 'Activation not approved.'
+  read -r -p 'Confirm compatibility of the printed candidate release. Type ACTIVATE to approve: ' confirmed </dev/tty
+  [[ "$confirmed" == ACTIVATE ]] || fail 'Activation not approved.'
+  verify_retained_runtime || fail 'Previous runtime unavailable; activation refused.'
   check_exclusion
   [[ "$(sha256sum "$routine/baseline.json" | cut -d' ' -f1)" == "$old_baseline" ]] || fail 'Baseline changed.'
   [[ "$(sha256sum "$routine/authority.json" | cut -d' ' -f1)" == "$old_sha" ]] || fail 'Authority changed.'
@@ -480,6 +529,7 @@ if [[ "$MODE" != bootstrap ]]; then
     check_exclusion
     evidence="$evidence recovery=$package_sha mode=$product_mode"
   fi
+  verify_retained_runtime || fail 'Previous runtime unavailable after activation; inspect installed release.'
   CURRENT_STAGE="successful deployment evidence"
   log "$evidence"
   if [[ -n "$EVIDENCE_FILE" ]]; then printf '%s\n' "$evidence" >>"$EVIDENCE_FILE"; fi

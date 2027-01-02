@@ -47,8 +47,22 @@ case "$1 ${2:-}" in
   'exec mariadb-container-id') echo 123 ;;
   'info ') [[ "${FAIL_STAGE:-}" != "docker" ]] ;;
   'image inspect')
-    if [[ "$*" == *Architecture* ]]; then printf '%s linux/arm64\n' "${!#}"
+    target="${!#}"
+    if [[ "$target" == cycling-platform:retained-* ]]; then
+      target="$(cat "$TEST_ROOT/retained/${target#cycling-platform:retained-}" 2>/dev/null)" || exit 1
+    fi
+    if [[ "$*" == *Architecture* ]]; then printf '%s linux/arm64\n' "$target"
     else printf '%s\n' "${TEST_IMAGE:-sha256:image-id}"; fi ;;
+  'image ls')
+    [[ "$FAIL_STAGE" != retention-list ]] || exit 1
+    ref="${4#reference=cycling-platform:retained-}"
+    [[ ! -f "$TEST_ROOT/retained/$ref" ]] || cat "$TEST_ROOT/retained/$ref"
+    ;;
+  'image tag')
+    [[ "$FAIL_STAGE" != retention-tag ]] || exit 1
+    mkdir -p "$TEST_ROOT/retained"
+    printf '%s\n' "$3" > "$TEST_ROOT/retained/${4#cycling-platform:retained-}"
+    ;;
   'inspect --format')
     if [[ "$*" == *'{{.Id}} {{.Image}}'* ]]; then echo 'db-id db-image'; exit 0; fi
     if [[ "${FAIL_STAGE:-}" == "mariadb-health" ]]; then printf '%s\n' unhealthy; else printf '%s\n' healthy; fi
@@ -74,7 +88,10 @@ cat >"$TMP/bin/mock-compose" <<'MOCK'
 set -euo pipefail
 printf 'compose %s\n' "$*" >>"$CALLS"
 case "$1" in
-  build) [[ "${FAIL_STAGE:-}" != "build" ]] ;;
+  build)
+    [[ "${FAIL_STAGE:-}" != "build" ]] || exit 1
+    if [[ "$FAIL_STAGE" == retention-loss ]]; then rm -rf "$TEST_ROOT/retained"; fi
+    ;;
   config)
     if [[ "$2" == "--images" ]]; then
       printf '%s\n' cycling-platform:dev
@@ -143,6 +160,10 @@ MOCK
 chmod 700 "$TMP/bin/"*
 
 run_deploy() {
+  local evidence_args=()
+  if [[ "${TEST_DEFAULT_EVIDENCE:-false}" != true ]]; then
+    evidence_args=(--evidence-file "${TEST_EVIDENCE_FILE:-$TMP/evidence/deployment.txt}")
+  fi
   : >"$CALLS"
   rm -rf "$TMP/deploy.lock"
   INFRASTRUCTURE_DIR="$TMP/infra" \
@@ -157,7 +178,7 @@ run_deploy() {
   DAILY_LOCK_DIR="$TMP/daily.lock" \
   VALIDATION_LOCK_DIR="$TMP/validation.lock" \
   RESTORE_LOCK_DIR="$TMP/restore.lock" \
-  "${TEST_DEPLOY:-$ROOT/scripts/deploy_platform.sh}" "$@" --evidence-file "${TEST_EVIDENCE_FILE:-$TMP/evidence/deployment.txt}"
+  "${TEST_DEPLOY:-$ROOT/scripts/deploy_platform.sh}" "$@" ${evidence_args[@]+"${evidence_args[@]}"}
 }
 
 legacy_deploy() { run_deploy --bootstrap-only; }
@@ -288,7 +309,7 @@ cp "$dir/authority.json" "$TMP/previous"
 old_sha="$(shasum -a 256 "$TMP/previous" | cut -d' ' -f1)"
 printf '{"baseline_sha256":"%s","account_scope":"fixture","revision":"%s","image_id":"%s"}' \
   "$baseline" "$TEST_REV" "$TEST_IMAGE" >"$TMP/candidate.json"
-shasum -a 256 "$TMP/candidate.json" | cut -d' ' -f1 >"$TMP/decision"
+printf '%s\n' ACTIVATE >"$TMP/decision"
 # The portable test adapts only host paths, root ownership and Linux CLI
 # spellings. The deployment control flow and atomic rename are unchanged.
 sed -e "s|/srv/cycling/config/d7|$TMP/d7|g; s|/srv/cycling/maintenance|$TMP/maintenance|g" \
@@ -314,8 +335,39 @@ mkdir "$TMP/maintenance/hold"
 if run_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 rmdir "$TMP/maintenance/hold"
 cmp "$dir/authority.json" "$TMP/previous"
+# Retention is established before building, and failure cannot touch authority.
+for stage in retention-list retention-tag; do
+  rm -rf "$TMP/retained"
+  export FAIL_STAGE="$stage"
+  if run_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+  assert_not_called '^compose build'
+  cmp "$dir/authority.json" "$TMP/previous"
+done
+export FAIL_STAGE=""
+mkdir -p "$TMP/retained"
+printf '%s\n' conflicting-image > "$TMP/retained/$old_sha"
+if run_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+assert_not_called '^compose build'
+grep -Fxq conflicting-image "$TMP/retained/$old_sha"
+rm -rf "$TMP/retained"
+for decision in DECLINE "$TEST_REV" "$(shasum -a 256 "$TMP/candidate.json" | cut -d' ' -f1)"; do
+  printf '%s\n' "$decision" > "$TMP/decision"
+  if run_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+  grep -Fq 'Activation not approved.' "$TMP/err"
+  grep -Fxq "$old_image" "$TMP/retained/$old_sha"
+  cmp "$dir/authority.json" "$TMP/previous"
+  cmp "$dir/baseline.json" "$TMP/before-baseline"
+done
+export FAIL_STAGE=retention-loss
+if run_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+assert_not_called 'prepare-release'
+cmp "$dir/authority.json" "$TMP/previous"
+export FAIL_STAGE=""
+printf '%s\n' ACTIVATE > "$TMP/decision"
+echo CANCELLED_DEPLOYMENT_RUNTIME_RETENTION_VERIFIED
 run_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err" || { cat "$TMP/err" >&2; exit 1; }
 grep -Fxq ROUTINE_RELEASE_ACTIVATED "$TMP/out"
+(( $(line_number '^docker image tag ') < $(line_number '^compose build cycling-platform$') ))
 cmp "$dir/authority.json" "$TMP/candidate.json"
 cmp "$dir/baseline.json" "$TMP/before-baseline"
 if grep -Eq '^compose run .*([b]ootstrap_platform|publish_reference|run_platform_validation)|install_cron|crontab' "$CALLS"; then exit 1; fi
@@ -333,10 +385,10 @@ printf '%s\n' 'print("L2_PACKAGE_VERIFIED")' >"$TMP/local_recovery_capture.py"
 cp "$dir/authority.json" "$TMP/previous"
 new_baseline="$(printf '{"outcome":"AFFECTED_BASELINE_VERIFIED","ledger":"036"}' | shasum -a 256 | cut -d' ' -f1)"
 jq --arg pin "$new_baseline" '.baseline_sha256=$pin' "$TMP/previous" >"$TMP/candidate.json"
-shasum -a 256 "$TMP/candidate.json" | cut -d' ' -f1 >"$TMP/decision"
+printf '%s\n' ACTIVATE >"$TMP/decision"
 sed -i.bak -e "/Confirm continuous exclusion/s|<$TMP/decision|<$TMP/recovery-pin|" \
   -e 's/stat -c %Y/stat -f %m/' "$TEST_DEPLOY"
-printf '%s\n' "$package" >"$TMP/recovery-pin"
+printf '%s\n' APPLY >"$TMP/recovery-pin"
 database_deploy() { run_deploy --database-deployment --recovery "$TMP/package" "$package" "$@"; }
 if database_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 mkdir "$TMP/maintenance/hold"
@@ -362,6 +414,12 @@ echo ACTUAL_RECOVERY_VERIFIER_REFUSAL_BEFORE_DATABASE_PLAN_VERIFIED
 cp "$TMP/package-before" "$TMP/package/package.json"
 cp "$TMP/state-before" "$TMP/package/state.json"
 printf '%s\n' 'print("L2_PACKAGE_VERIFIED")' >"$TMP/local_recovery_capture.py"
+printf '%s\n' "$package" > "$TMP/recovery-pin"
+if database_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+grep -Fq 'Database mutation not authorised.' "$TMP/err"
+assert_not_called database-apply
+[[ ! -e "$TMP/mutated" ]]
+printf '%s\n' APPLY > "$TMP/recovery-pin"
 export FAIL_STAGE=baseline
 if database_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
 [[ -f "$TMP/mutated" && -d "$TMP/maintenance/hold" ]] || { cat "$TMP/err" >&2; exit 1; }
@@ -497,6 +555,7 @@ fi
 # A failed evidence destination must not destroy the only admission output.
 export FAIL_STAGE=receipt-contaminated TEST_EVIDENCE_FILE="$TMP/no-parent/deployment.txt"
 if database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+grep -Fq 'Failure evidence retention failed for' "$TMP/err"
 retained="$(sed -n 's/^.*failed candidate retained: //p' "$TMP/err" | tail -1)"
 [[ "$retained" == /tmp/cycling-release.* && -f "$retained/old-admission.stdout" ]]
 grep -Fxq '[1] TRUE' "$retained/old-admission.stdout"
@@ -510,3 +569,39 @@ database_deploy --from-pinned "$old_rev" "$old_image" "$old_sha" >"$TMP/out" 2>"
 grep -Fxq DATABASE_RELEASE_ACTIVATED_HOLD_RETAINED "$TMP/out"
 cmp "$dir/authority.json" "$TMP/candidate.json"
 echo PINNED_DATABASE_RELEASE_ACTIVATION_VERIFIED
+
+# Ordinary invocation needs no evidence argument, including after cancellation.
+rmdir "$TMP/maintenance/hold"
+export TEST_DEFAULT_EVIDENCE=true
+printf '%s\n' DECLINE > "$TMP/decision"
+if run_deploy >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+grep -Fq 'Activation not approved.' "$TMP/err"
+! grep -Fq 'retention failed' "$TMP/err"
+failed="$(sed -n 's/^\[deploy-platform\] Failure evidence: //p' "$TMP/err" | tail -1)"
+[[ "$failed" == "$TMP/infra/logs/deployment."*/deployment.txt.failed.* ]]
+grep -Fxq 'stage=activation authorisation' "$failed/failure.txt"
+[[ -s "$failed/candidate-admission.stdout" && -f "$failed/candidate-admission.stderr" ]]
+candidate_path="$(sed -n 's/^temporary_candidate=//p' "$failed/failure.txt")"
+[[ ! -e "$candidate_path" ]]
+python3 -IB - "$failed" <<'PY_PRIVACY'
+import pathlib,stat,sys
+p=pathlib.Path(sys.argv[1]);assert stat.S_IMODE(p.stat().st_mode)==0o700
+assert stat.S_IMODE(p.parent.stat().st_mode)==0o700
+assert all(stat.S_IMODE(f.stat().st_mode)==0o600 for f in p.iterdir())
+PY_PRIVACY
+printf '%s\n' ACTIVATE > "$TMP/decision"
+run_deploy >"$TMP/out" 2>"$TMP/err" || { cat "$TMP/err" >&2; exit 1; }
+evidence="$(sed -n 's/^\[deploy-platform\] Default deployment evidence: //p' "$TMP/err" | head -1)"
+[[ "$evidence" == "$TMP/infra/logs/deployment."*/deployment.txt ]]
+grep -Fq 'deployment_status: ready' "$evidence"
+python3 -IB - "$evidence" <<'PY_PRIVACY'
+import pathlib,stat,sys
+p=pathlib.Path(sys.argv[1]);assert stat.S_IMODE(p.stat().st_mode)==0o600
+assert stat.S_IMODE(p.parent.stat().st_mode)==0o700
+PY_PRIVACY
+# Failures before argument processing completes are explicitly distinguished.
+if run_deploy --unsupported-option >"$TMP/out" 2>"$TMP/err"; then exit 1; fi
+grep -Fq 'Evidence destination not initialised' "$TMP/err"
+! grep -Fq 'retention failed' "$TMP/err"
+unset TEST_DEFAULT_EVIDENCE
+echo ORDINARY_DEFAULT_PRIVATE_EVIDENCE_AND_DISTINCT_RETENTION_ERRORS_VERIFIED
